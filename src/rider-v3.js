@@ -118,7 +118,7 @@ function panel(side,back=true){
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(UV,2));g.setIndex(I);g.computeVertexNormals();return g;
 }
 
-export function createRiderV3({indexedGeometry=true}={}){
+export function createRiderV3({indexedGeometry=true,motionRefined=true}={}){
   const group=new THREE.Group();group.name='Original desert rider v3';
   const texturesA=texturePack('cloth'),texturesB=texturePack('leather',384);
   const cloth=new THREE.MeshStandardMaterial({name:'Weathered woven cloth',color:0xffffff,vertexColors:true,...texturesA,normalScale:new THREE.Vector2(.72,.72),roughness:.94,metalness:0,side:THREE.DoubleSide,emissive:0x817261,emissiveIntensity:.070});
@@ -159,7 +159,14 @@ export function createRiderV3({indexedGeometry=true}={}){
   function newPart(name,position=[0,0,0],parent=group){
     const g=new THREE.Group();g.name=name;g.position.set(...position);parent.add(g);builders.set(g,new Map());return g;
   }
-  const fixed=newPart('body & boots'),upper=newPart('coat tails',[0,.57,0]),arms=[],legs=[],tails=[];
+  const fixed=newPart('body & boots'),upper=newPart('coat tails',[0,motionRefined?.882:.57,0]),arms=[],legs=[],tails=[];
+  // A pelvic hinge moves the upper body, independently of the anchored boots.
+  // The translation pair is initially identity, preserving the artist's model.
+  let torsoPivot=null,torsoFrame=null;
+  if(motionRefined){
+    torsoPivot=newPart('Pelvic balance hinge',[-.025,.517,0],fixed);
+    torsoFrame=newPart('Balanced upper body',[.025,-.517,0],torsoPivot);
+  }
   function collect(target,g,material,color,position=[0,0,0],scale=[1,1,1],quaternion=null,worldY=0){
     // Keep the original indexed topology for already-normalized geometry.
     // Expanding each triangle here disabled the GPU post-transform cache in
@@ -249,10 +256,11 @@ export function createRiderV3({indexedGeometry=true}={}){
     const hip=V(-.025,.517,side*.133),sole=V(-.12,.002,side*.407);
     const boot=newPart('Boot articulation '+side,[0,0,0],leg);
     legs.push({leg,boot,side,hip,sole,rest:sole.clone().sub(hip)});
-    const legPts=[[-.025,.517,side*.133],[.061,.415,side*.237],[.189,.252,side*.351],[.067,.159,side*.379],[-.199,.084,side*.407]];
+    const kneeX=motionRefined?.220:.189,kneeY=motionRefined?.276:.252;
+    const legPts=[[-.025,.517,side*.133],[.061,.415,side*.237],[kneeX,kneeY,side*.351],[.067,.159,side*.379],[-.199,.084,side*.407]];
     collect(leg,sweep(legPts,[[.091,.089],[.099,.092],[.083,.078],[.071,.074],[.052,.055]],{segments:58,sides:30,fold:.095,frequency:7.3,phase:side*.9}),'cloth',0x847b6b);
-    sphere(leg,[.195,.252,side*.354],[.069,.059,.071],'leather',0x5e574a);
-    tube(leg,[[.183,.276,side*.30],[.218,.252,side*.355],[.178,.218,side*.405]],.006,'cloth',0x8b806b);
+    sphere(leg,[kneeX+.006,kneeY,side*.354],[.069,.059,.071],'leather',0x5e574a);
+    tube(leg,[[kneeX-.006,kneeY+.024,side*.30],[kneeX+.029,kneeY,side*.355],[kneeX-.011,kneeY-.034,side*.405]],.006,'cloth',0x8b806b);
     // Rear boots: rounded heel, shaped toe, raised sole, wrapped ankle and seams.
     const bootPath=[[-.286,.074,side*.406],[-.194,.073,side*.406],[-.069,.049,side*.41],[.035,.045,side*.413]];
     collect(boot,sweep(bootPath,[[.043,.052],[.064,.068],[.046,.070],[.019,.042]],{segments:35,sides:28,fold:.015,frequency:4,taperEnds:true}),'leather',0x51483a);
@@ -268,15 +276,19 @@ export function createRiderV3({indexedGeometry=true}={}){
     }
     ring(boot,[-.215,.092,side*.407],.053,.012,'leather',0x5f5343,[1.12,1,1]);
     // A coat tail is a continuous cloth surface, hanging over the hip without floating.
-    const g=panel(side);g.translate(0,-.57,0);const flap=newPart('Free coat tail '+side,[0,0,0],upper);tails.push({flap,side});collect(flap,g,'cloth',side<0?0x968a76:0x887c6a);
+    const g=panel(side);g.translate(0,-(motionRefined?.882:.57),0);const flap=newPart('Free coat tail '+side,[0,0,0],upper);tails.push({flap,side});collect(flap,g,'cloth',side<0?0x968a76:0x887c6a);
     tube(fixed,[[-.14,.575,side*.18],[-.23,.48,side*.225],[-.30,.415,side*.237]],.005,'cloth',0x514b40);
   }
   for(const side of [-1,1]){
     const shoulder=[.035,.843,side*.193],arm=newPart('Articulated hook arm '+side,shoulder);const armData={arm,side,tool:null,contact:null};arms.push(armData);
     const local=p=>[p[0]-shoulder[0],p[1]-shoulder[1],p[2]-shoulder[2]];
-    const armPts=[[.035,.843,side*.193],[.066,.797,side*.305],[.155,.684,side*.47],[.297,.742,side*.565],[.462,.799,side*.647]].map(local);
+    const elbowZ=motionRefined?.39:.47;
+    // Pull the elbow closer to the ribs; the wrist/grip are unchanged in the
+    // rest pose, retaining the same reach to the worm.
+    const armPts=[[.035,.843,side*.193],[.066,.797,side*(motionRefined?.275:.305)],[.155,.684,side*elbowZ],[.297,.742,side*(motionRefined?.53:.565)],[.462,.799,side*.647]].map(local);
+    armData.elbow=V(...local([.153,.686,side*elbowZ]));
     collect(arm,sweep(armPts,[[.071,.068],[.064,.062],[.057,.055],[.051,.047],[.033,.036]],{segments:56,sides:28,fold:.10,frequency:7.2,phase:side}), 'cloth',0x908675);
-    const elbow=local([.153,.686,side*.47]);sphere(arm,elbow,[.059,.047,.053],'leather',0x5e5648);
+    const elbow=local([.153,.686,side*elbowZ]);sphere(arm,elbow,[.059,.047,.053],'leather',0x5e5648);
     const wrist=local([.455,.798,side*.643]);sphere(arm,wrist,[.049,.038,.039],'leather',0x524a3d);
     const hand=local([.493,.811,side*.661]);sphere(arm,hand,[.059,.042,.041],'leather',0x493f34);
     // Five curved glove digits wrap around the tool grip. A short thumb crosses it.
@@ -328,21 +340,123 @@ export function createRiderV3({indexedGeometry=true}={}){
     }
     boot.position.copy(rest);
   }
+  // Bend the forearm as a continuous sleeve rather than splitting into rigid
+  // cylinders. Precompute one flexed shape (including normals) once; per-frame
+  // interpolation preserves the existing 24 material batches/indexed geometry.
+    function setupArmFlex(data){
+    const {arm,side,tool,elbow}=data;
+    const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(0,side*.20,.32,'YXZ'));
+    const partial=new THREE.Quaternion(),identity=new THREE.Quaternion(),pos=V(0,0,0),n=V(0,0,0);
+    const weight=x=>{const t=clamp((x-elbow.x+.048)/.205,0,1);return t*t*(3-2*t);};
+    data.flexMeshes=[];
+    for(const mesh of arm.children)if(mesh.isMesh){
+      const g=mesh.geometry,p=g.attributes.position,a=g.attributes.normal;
+      const baseP=p.array.slice(),baseN=a.array.slice(),deltaP=new Float32Array(baseP.length),deltaN=new Float32Array(baseN.length);
+      const candidateBox=g.boundingBox.clone();
+      for(let k=0;k<p.count;k++){
+        const j=k*3;pos.fromArray(baseP,j);partial.copy(identity).slerp(q,weight(pos.x));
+        pos.sub(elbow).applyQuaternion(partial).add(elbow);n.fromArray(baseN,j).applyQuaternion(partial);
+        deltaP[j]=pos.x-baseP[j];deltaP[j+1]=pos.y-baseP[j+1];deltaP[j+2]=pos.z-baseP[j+2];
+        deltaN[j]=n.x-baseN[j];deltaN[j+1]=n.y-baseN[j+1];deltaN[j+2]=n.z-baseN[j+2];candidateBox.expandByPoint(pos);
+      }
+      g.boundingBox.copy(candidateBox);candidateBox.getBoundingSphere(g.boundingSphere);
+      p.setUsage(THREE.DynamicDrawUsage);a.setUsage(THREE.DynamicDrawUsage);
+      data.flexMeshes.push({p,a,baseP,baseN,deltaP,deltaN});
+    }
+    data.restGrip=tool.position.clone();
+    data.flexGrip=data.restGrip.clone().sub(elbow).applyQuaternion(q).add(elbow);
+    data.flex=-1;
+  }
+  function flexArm(data,amount){
+    if(Math.abs(data.flex-amount)<1e-5)return;
+    data.flex=amount;
+    for(const {p,a,baseP,baseN,deltaP,deltaN} of data.flexMeshes){
+      const pp=p.array,nn=a.array;
+      for(let j=0;j<pp.length;j++){pp[j]=baseP[j]+deltaP[j]*amount;nn[j]=baseN[j]+deltaN[j]*amount;}
+      p.needsUpdate=a.needsUpdate=true;
+    }
+    data.tool.position.copy(data.restGrip).lerp(data.flexGrip,amount);
+  }
+  function prepareTail(data){
+    const mesh=data.flap.children.find(m=>m.isMesh),g=mesh.geometry,p=g.attributes.position,uv=g.attributes.uv;
+    const base=p.array.slice(),w=new Float32Array(p.count),waveA=new Float32Array(p.count),waveB=new Float32Array(p.count);
+    for(let k=0;k<p.count;k++){
+      const t=uv.getY(k),u=uv.getX(k),phase=t*5.2+u*3.3+data.side*.95;
+      w[k]=t*t;waveA[k]=w[k]*Math.sin(phase);waveB[k]=w[k]*Math.cos(phase);
+    }
+    p.setUsage(THREE.DynamicDrawUsage);g.attributes.normal.setUsage(THREE.DynamicDrawUsage);
+    g.boundingBox.expandByScalar(.23);g.boundingBox.getBoundingSphere(g.boundingSphere);
+    const cloth={mesh,g,p,base,w,waveA,waveB};
+    // The diagnostic nonindexed path must retain the same smooth cloth
+    // normals across duplicate triangle corners. Production uses the original
+    // index buffer and computes the same normals directly.
+    if(!g.index){
+      const rows=28,cols=24,n=(rows+1)*(cols+1),map=new Uint16Array(p.count),indexed=new THREE.BufferGeometry(),indices=[];
+      indexed.setAttribute('position',new THREE.BufferAttribute(new Float32Array(n*3),3));
+      for(let k=0;k<p.count;k++)map[k]=Math.round(uv.getY(k)*rows)*(cols+1)+Math.round(uv.getX(k)*cols);
+      for(let r=0;r<rows;r++)for(let j=0;j<cols;j++){const a=r*(cols+1)+j;indices.push(a,a+1,a+cols+1,a+1,a+cols+2,a+cols+1);}
+      indexed.setIndex(indices);cloth.map=map;cloth.indexed=indexed;
+    }
+    data.cloth=cloth;
+  }
+  function bendTail(data,time,wind,lean){
+    const {g,p,base,w,waveA,waveB,indexed,map}=data.cloth,s=Math.sin(time*8.5+data.side*.9),c=Math.cos(time*8.5+data.side*.9);
+    const arr=p.array;
+    for(let k=0;k<p.count;k++){
+      const j=k*3,flap=.052*(waveA[k]*c+waveB[k]*s);
+      arr[j]=base[j]-.115*wind*w[k]+flap;
+      arr[j+1]=base[j+1]+.042*wind*w[k]+.23*flap;
+      arr[j+2]=base[j+2]+(.082*lean+data.side*.025*wind)*w[k]+.35*flap;
+    }
+    p.needsUpdate=true;
+    if(indexed){
+      const dst=indexed.attributes.position.array;
+      for(let k=0;k<p.count;k++){const j=k*3,d=map[k]*3;dst[d]=arr[j];dst[d+1]=arr[j+1];dst[d+2]=arr[j+2];}
+      indexed.computeVertexNormals();const n=indexed.attributes.normal.array,out=g.attributes.normal.array;
+      for(let k=0;k<p.count;k++){const j=k*3,d=map[k]*3;out[j]=n[d];out[j+1]=n[d+1];out[j+2]=n[d+2];}
+      g.attributes.normal.needsUpdate=true;
+    }else g.computeVertexNormals();
+  }
+  if(motionRefined){
+    // Re-parent only the upper body meshes and arm groups. The hip/boot
+    // solver keeps the lower-body root in unbanked rider coordinates.
+    for(const mesh of fixed.children.slice())if(mesh.isMesh)torsoFrame.add(mesh);
+    for(const arm of arms){torsoFrame.add(arm.arm);setupArmFlex(arm);}
+    torsoFrame.add(upper);for(const tail of tails)prepareTail(tail);
+  }
   function update({bank=0,time=0,drifting=false,airborne=false,boosting=false,diving=false}={}){
     // Shoulder pivot and hook movement follow balance: far arm stretches, inside arm
     // retracts. Hook and hand share the same pivot so the grasp cannot separate.
     const lean=clamp(bank,-.78,.78),wind=boosting?.16:airborne?.11:.035;
-    for(const {arm,side} of arms){
-      const pull=drifting?side*lean:0;
-      const lift=drifting?(side*lean>0?.135:-.035):0;
-      arm.rotation.set(side*(.025*Math.sin(time*5.9+side)+.11*pull),-.13*pull+.018*Math.sin(time*4.8+side),-.18*pull+lift+(airborne?.075:boosting?-.035:0)+.025*Math.sin(time*4.2+side));
-    }
-    upper.rotation.z=wind+.060*Math.sin(time*8.2)+(diving?-.055:0)+Math.abs(lean)*.075;
-    upper.rotation.x=clamp(-lean*.16+.030*Math.sin(time*7.3),-.20,.20);
-    for(const {flap,side} of tails){
-      flap.rotation.z=.07*Math.sin(time*6.4+side*.9)+(boosting?.04:0)+Math.abs(lean)*.04;
-      flap.rotation.x=side*.033*Math.sin(time*5.2+side*.6)-lean*.07;
-      flap.rotation.y=side*(.022+.031*Math.sin(time*8.1+side*1.7));
+    if(motionRefined){
+      const effort=Math.abs(lean),push=boosting?1:airborne?.65:drifting?.26:0;
+      const crouch=.012+.011*effort+.008*push+(diving?.005:0);
+      torsoPivot.position.set(-.025,.517-crouch,0);
+      torsoPivot.rotation.set(-lean*.13,lean*.12,-(.19+.12*effort+.09*push+(diving?.04:0)+.014*Math.sin(time*4.2)),'YXZ');
+      // Preserve solved anatomical hip endpoints and sole reach. The upper
+      // garment compression is small relative to the overlapping hip cloth.
+      for(const data of arms){
+        const {arm,side}=data,pull=drifting?side*lean:0;
+        arm.rotation.set(side*(.018*Math.sin(time*5.9+side)+.075*pull),-.10*pull+.018*Math.sin(time*4.8+side),-.125*pull+(airborne?.055:0)+.018*Math.sin(time*4.2+side));
+        flexArm(data,clamp(.35+side*lean*.34+.14*push+.055*Math.sin(time*5.1+side),.08,.95));
+      }
+      // Top row stays attached to the shoulders; the wind and side force
+      // grow smoothly toward the free cloth hem, with a traveling fold.
+      upper.rotation.set(0,0,0);
+      for(const tail of tails){tail.flap.rotation.set(0,0,0);bendTail(tail,time,.22+.78*push,lean);}
+    }else{
+      for(const {arm,side} of arms){
+        const pull=drifting?side*lean:0;
+        const lift=drifting?(side*lean>0?.135:-.035):0;
+        arm.rotation.set(side*(.025*Math.sin(time*5.9+side)+.11*pull),-.13*pull+.018*Math.sin(time*4.8+side),-.18*pull+lift+(airborne?.075:boosting?-.035:0)+.025*Math.sin(time*4.2+side));
+      }
+      upper.rotation.z=wind+.060*Math.sin(time*8.2)+(diving?-.055:0)+Math.abs(lean)*.075;
+      upper.rotation.x=clamp(-lean*.16+.030*Math.sin(time*7.3),-.20,.20);
+      for(const {flap,side} of tails){
+        flap.rotation.z=.07*Math.sin(time*6.4+side*.9)+(boosting?.04:0)+Math.abs(lean)*.04;
+        flap.rotation.x=side*.033*Math.sin(time*5.2+side*.6)-lean*.07;
+        flap.rotation.y=side*(.022+.031*Math.sin(time*8.1+side*1.7));
+      }
     }
   }
   // Called after the current player skin has been rebuilt. Bank/steer can tilt
@@ -447,7 +561,7 @@ export function createRiderV3({indexedGeometry=true}={}){
     });
   }
   function dispose(){
-    disposed=true;for(const t of officialTextures)t.dispose();
+    disposed=true;for(const {cloth} of tails)cloth?.indexed?.dispose();for(const t of officialTextures)t.dispose();
     for(const g of geometries)g.dispose();
     for(const m of Object.values(materials))m.dispose();
     for(const p of [texturesA,texturesB])for(const t of Object.values(p))t.dispose();
