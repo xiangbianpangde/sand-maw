@@ -433,8 +433,89 @@ function openBuckle(){
   const g=new THREE.ExtrudeGeometry(shape,{depth:.006,bevelEnabled:true,bevelThickness:.0013,bevelSize:.0013,bevelSegments:1,curveSegments:5,steps:1});
   g.rotateY(Math.PI/2);return g;
 }
-export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel=true,tailoredApparel=true}={}){
-  const fit=fineModel&&tailoredApparel;
+// SM059 — visual-only acceleration and landing response. The independent
+// art pivot never changes the canonical grip/foot transforms or solver.
+const easing=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);};
+// Exact underdamped spring step for a constant target over a render
+// interval; bounded analytic integration, no frame-count-dependent lerp.
+export function riderSpringStep(x,v,target,dt,omega,zeta,lo,hi){
+  const k=omega*zeta,w=omega*Math.sqrt(1-zeta*zeta),decay=Math.exp(-k*dt);
+  const a=Math.cos(w*dt),b=Math.sin(w*dt),y=x-target;
+  const next=target+decay*(y*a+(v+k*y)/w*b);
+  const velocity=decay*(v*a-(k*v+omega*omega*y)/w*b);
+  const safe=clamp(next,lo,hi);return [safe,safe===next?velocity:0];
+}
+const MOTION_CHANNELS=[
+  // pitch, roll, yaw, forward hip shift, down (negative = lift), elbow pole
+  [10.5,.70,-.268,.125],[12,.68,-.226,.226],[11,.72,-.205,.205],
+  [11,.76,-.028,.043],[12,.73,-.040,.065],[11,.72,-.285,.285]
+];
+export function createRiderInertiaDriver(){
+  let lastTime=null,lastSpeed=20,lastBank=0,accel=0,bankRate=0,wasAirborne=false,impact=0;
+  const x=new Float64Array(6),v=new Float64Array(6);
+  let out={pitch:0,roll:0,yaw:0,forward:0,down:0,elbowPole:0,dry:1,load:0,acceleration:0,turnRate:0,impact:0,arc:0};
+  function reset(){lastTime=null;lastSpeed=20;lastBank=0;accel=0;bankRate=0;wasAirborne=false;impact=0;x.fill(0);v.fill(0);}
+  function update({time=0,bank=0,speed=null,turnIntent=0,boosting=false,airborne=false,diving=false,jumping=false,jumpProgress=0,jumpHeight=0,verticalSpeed=0,mountDepth=0}={}){
+    const now=Number.isFinite(time)?time:0,spd=Number.isFinite(speed)?Math.max(0,speed):boosting?34:20;
+    const lean=clamp(bank,-.78,.78),turn=clamp(Number.isFinite(turnIntent)?turnIntent:0,-1,1);
+    const dt=lastTime===null?0:now-lastTime,fresh=lastTime===null||dt<-.000001||dt>.42;
+    if(fresh){accel=0;bankRate=0;impact=0;v.fill(0);}
+    else if(dt>1e-6){
+      const a=clamp((spd-lastSpeed)/dt,-36,36),r=clamp((lean-lastBank)/dt,-5.5,5.5),f=1-Math.exp(-dt*13);
+      accel=mix(accel,a,f);bankRate=mix(bankRate,r,f);
+      impact*=Math.exp(-dt*12);
+      if(wasAirborne&&!airborne)impact=Math.max(impact,1);
+    }
+    const leanN=lean/.78,load=easing(20,33,spd),lead=boosting?1-load:0;
+    const thrust=clamp(accel/21,0,1),brake=clamp(-accel/21,0,1),rate=clamp(bankRate/3, -1,1);
+    const jp=clamp(jumpProgress,0,1);
+    const arc=airborne?(jumping?Math.sin(Math.PI*jp):easing(0,.65,Math.max(0,jumpHeight))):0;
+    const descent=airborne?arc*(jumping?easing(.46,.92,jp):clamp(-verticalSpeed/9,0,1)):0;
+    const dry=(diving?.18:1)*(1-easing(.025,.57,Math.max(0,mountDepth)));
+    // Inertial braking and direction reversal deliberately move through
+    // neutral rather than merely increasing the old fixed crouch.
+    const target=[
+      clamp(-.045-.108*load-.105*thrust-.037*lead+.190*brake-.035*Math.abs(leanN)+.154*arc-.080*descent-.068*impact,-.268,.125),
+      clamp(-.151*leanN-.065*turn-.046*rate,-.226,.226),
+      clamp(.117*leanN+.064*turn+.028*rate,-.205,.205),
+      clamp(.004+.019*load+.020*thrust-.027*brake+.006*Math.abs(leanN),-.028,.043),
+      clamp(.008+.022*load+.019*thrust+.014*Math.abs(leanN)-.026*brake-.043*arc+.043*descent+.035*impact,-.040,.065),
+      clamp(.170*leanN+.075*turn+.070*rate,-.285,.285)
+    ];
+    if(dry<1e-5){x.fill(0);v.fill(0);}
+    else if(fresh){for(let i=0;i<6;i++)x[i]=target[i];}
+    else if(dt>1e-6){
+      for(let i=0;i<6;i++){
+        const [omega,zeta,lo,hi]=MOTION_CHANNELS[i],q=riderSpringStep(x[i],v[i],target[i],dt,omega,zeta,lo,hi);x[i]=q[0];v[i]=q[1];
+      }
+    }
+    lastTime=now;lastSpeed=spd;lastBank=lean;wasAirborne=airborne;
+    out={pitch:x[0]*dry,roll:x[1]*dry,yaw:x[2]*dry,forward:x[3]*dry,down:x[4]*dry,elbowPole:x[5]*dry,
+      dry,load,acceleration:accel,turnRate:bankRate,impact,arc,target:target.slice()};
+    return out;
+  }
+  return {update,reset,metrics:()=>({...out})};
+}
+// The new visual shoulder can move, but the old wrist/grip is a hard pin.
+// Two measured bone lengths from the actual frame determine an elbow
+// on the intersection circle. The old bend pole plus dynamic turn bias
+// chooses the continuous orientation on that circle.
+function solveInertialElbow(S,E,W,angle,out,scratch){
+  const {axis,pole,a,b}=scratch,L1=E.length(),L2=W.distanceTo(E);
+  axis.copy(W).sub(S);const d=axis.length();
+  if(d<.01||d>L1+L2-.002||d<Math.abs(L1-L2)+.002)return false;
+  axis.multiplyScalar(1/d);
+  const along=(L1*L1-L2*L2+d*d)/(2*d),h2=L1*L1-along*along;if(h2<1e-6)return false;
+  pole.copy(E).sub(S);pole.addScaledVector(axis,-pole.dot(axis));if(pole.lengthSq()<1e-8)return false;
+  pole.normalize().applyAxisAngle(axis,angle);out.copy(S).addScaledVector(axis,along).addScaledVector(pole,Math.sqrt(h2));
+  return out.distanceTo(E)<.158&&a.copy(out).sub(S).dot(b.copy(W).sub(out))>-.95*L1*L2;
+}
+export function solveInertialRiderElbow(shoulder,elbow,grip,pole=0){
+  const out=V(0,0,0),scratch={axis:V(0,0,0),pole:V(0,0,0),a:V(0,0,0),b:V(0,0,0)};
+  return solveInertialElbow(shoulder,elbow,grip,pole,out,scratch)?out:null;
+}
+export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel=true,tailoredApparel=true,reactiveInertia=true}={}){
+  const fit=fineModel&&tailoredApparel,inertial=fit&&motionRefined&&reactiveInertia;
   const group=new THREE.Group();group.name='Original desert rider v3';
   const texturesA=texturePack('cloth'),texturesB=texturePack('leather',384);
   const cloth=new THREE.MeshStandardMaterial({name:'Weathered woven cloth',color:0xffffff,vertexColors:true,...texturesA,normalScale:new THREE.Vector2(fit?.84:.72,fit?.84:.72),roughness:fit?.96:.94,metalness:0,side:THREE.DoubleSide,emissive:0x817261,emissiveIntensity:.070});
@@ -478,7 +559,7 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
   const fixed=newPart('body & boots'),upper=newPart('coat tails',[0,motionRefined?.882:.57,0]),arms=[],legs=[],tails=[];
   // A pelvic hinge moves the upper body, independently of the anchored boots.
   // The translation pair is initially identity, preserving the artist's model.
-  let torsoPivot=null,torsoFrame=null;
+  let torsoPivot=null,torsoFrame=null,inertiaTorso=null,inertiaCoat=null;
   if(motionRefined){
     torsoPivot=newPart('Pelvic balance hinge',[-.025,.517,0],fixed);
     torsoFrame=newPart('Balanced upper body',[.025,-.517,0],torsoPivot);
@@ -636,7 +717,7 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     if(!fit)tube(fixed,[[-.14,.575,side*.18],[-.23,.48,side*.225],[-.30,.415,side*.237]],.005,'cloth',0x514b40);
   }
   for(const side of [-1,1]){
-    const shoulder=[.035,.843,side*.193],arm=newPart('Articulated hook arm '+side,shoulder);const armData={arm,side,tool:null,contact:null};arms.push(armData);
+    const shoulder=[.035,.843,side*.193],arm=newPart('Articulated hook arm '+side,shoulder);const armData={arm,side,tool:null,contact:null,shoulderRest:V(...shoulder)};arms.push(armData);
     const local=p=>[p[0]-shoulder[0],p[1]-shoulder[1],p[2]-shoulder[2]];
     const elbowZ=motionRefined?.39:.47;
     // Pull the elbow closer to the ribs; the wrist/grip are unchanged in the
@@ -730,16 +811,35 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
         deltaP[j]=pos.x-baseP[j];deltaP[j+1]=pos.y-baseP[j+1];deltaP[j+2]=pos.z-baseP[j+2];
         deltaN[j]=n.x-baseN[j];deltaN[j+1]=n.y-baseN[j+1];deltaN[j+2]=n.z-baseN[j+2];candidateBox.expandByPoint(pos);
       }
+      let influence=null,affected=null;
+      if(inertial){
+        const active=[],hand=tool.position,e=elbow,seg=hand.clone().sub(e),le=e.lengthSq(),lf=seg.lengthSq(),length1=Math.sqrt(le),length2=Math.sqrt(lf),total=length1+length2,isCloth=mesh.material===materials.cloth;
+        influence=new Float32Array(p.count*2);
+        for(let k=0;k<p.count;k++){
+          pos.fromArray(baseP,k*3);if(!isCloth&&pos.distanceToSquared(e)>.09*.09)continue;
+          const u=clamp(pos.dot(e)/le,0,1),v=clamp(pos.clone().sub(e).dot(seg)/lf,0,1);
+          const distU=pos.distanceToSquared(e.clone().multiplyScalar(u)),distF=pos.distanceToSquared(e.clone().addScaledVector(seg,v));
+          const t=distU<=distF?u*length1/total:(length1+v*length2)/total,blend=easing(.32,.54,t),wrist=easing(.66,.88,t);
+          influence[k*2]=1-blend;influence[k*2+1]=blend*(1-wrist);
+          // Wrist, gloves and fingers, cuff and actual hook shaft remain
+          // exact. Only the connected sleeve and small elbow pad bend.
+          if(t>=.88){influence[k*2]=0;influence[k*2+1]=0;}
+          if(influence[k*2]+influence[k*2+1]>1e-6)active.push(k);
+        }affected=new Uint32Array(active);
+        candidateBox.expandByScalar(.19);
+      }
       g.boundingBox.copy(candidateBox);candidateBox.getBoundingSphere(g.boundingSphere);
       p.setUsage(THREE.DynamicDrawUsage);a.setUsage(THREE.DynamicDrawUsage);
-      data.flexMeshes.push({p,a,baseP,baseN,deltaP,deltaN});
+      data.flexMeshes.push({p,a,baseP,baseN,deltaP,deltaN,influence,affected});
     }
     data.restGrip=tool.position.clone();
     data.flexGrip=data.restGrip.clone().sub(elbow).applyQuaternion(q).add(elbow);
-    data.flex=-1;
+    data.flex=-1;data.inertiaDirty=false;
+    if(inertial)data.inertia={shoulder:V(0,0,0),elbow:V(0,0,0),qArm:new THREE.Quaternion(),upperQ:new THREE.Quaternion(),foreQ:new THREE.Quaternion(),ua:V(0,0,0),ub:V(0,0,0),fa:V(0,0,0),fb:V(0,0,0),offsetU:V(0,0,0),offsetF:V(0,0,0),mU:new THREE.Matrix4(),mF:new THREE.Matrix4(),scratch:{axis:V(0,0,0),pole:V(0,0,0),a:V(0,0,0),b:V(0,0,0)}};
   }
   function flexArm(data,amount){
-    if(Math.abs(data.flex-amount)<1e-5)return;
+    if(Math.abs(data.flex-amount)<1e-5&&!data.inertiaDirty)return;
+    data.inertiaDirty=false;
     data.flex=amount;
     for(const {p,a,baseP,baseN,deltaP,deltaN} of data.flexMeshes){
       const pp=p.array,nn=a.array;
@@ -747,6 +847,57 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
       p.needsUpdate=a.needsUpdate=true;
     }
     data.tool.position.copy(data.restGrip).lerp(data.flexGrip,amount);
+  }
+  const inertiaOrigin=V(-.025,.517,0),inertiaEuler=new THREE.Euler(0,0,0,'YXZ'),inertiaQ=new THREE.Quaternion(),inertiaOffset=V(0,0,0);
+  const motionDriver=inertial?createRiderInertiaDriver():null;
+  let inertiaMetrics={active:false,weight:0,pitch:0,roll:0,yaw:0,down:0,shoulder:[0,0],elbow:[0,0]};
+  function chooseInertia(pose,weight){
+    inertiaEuler.set(pose.roll*weight,pose.yaw*weight,pose.pitch*weight,'YXZ');inertiaQ.setFromEuler(inertiaEuler);
+    inertiaOffset.set(pose.forward*weight,-pose.down*weight,0);
+    for(const d of arms){
+      const b=d.inertia;b.qArm.copy(d.arm.quaternion).invert();
+      b.shoulder.copy(d.shoulderRest).sub(inertiaOrigin).applyQuaternion(inertiaQ).add(inertiaOrigin).add(inertiaOffset).sub(d.shoulderRest).applyQuaternion(b.qArm);
+      if(!solveInertialElbow(b.shoulder,d.elbow,d.tool.position,pose.elbowPole*d.side*weight,b.elbow,b.scratch))return false;
+    }return true;
+  }
+  function deformInertialSleeve(d){
+    const b=d.inertia,oldE=d.elbow,grip=d.tool.position;
+    b.ua.copy(oldE).normalize();b.ub.copy(b.elbow).sub(b.shoulder).normalize();b.fa.copy(grip).sub(oldE).normalize();b.fb.copy(grip).sub(b.elbow).normalize();
+    b.upperQ.setFromUnitVectors(b.ua,b.ub);b.foreQ.setFromUnitVectors(b.fa,b.fb);
+    b.offsetU.copy(b.shoulder);b.offsetF.copy(oldE).applyQuaternion(b.foreQ).negate().add(b.elbow);
+    b.mU.makeRotationFromQuaternion(b.upperQ);b.mF.makeRotationFromQuaternion(b.foreQ);
+    const U=b.mU.elements,F=b.mF.elements,ou=b.offsetU,of=b.offsetF;
+    for(const {p,a,influence,affected} of d.flexMeshes){
+      if(!affected||!affected.length)continue;const pp=p.array,nn=a.array;
+      for(let k=0;k<affected.length;k++){
+        const i=affected[k],wu=influence[i*2],wf=influence[i*2+1],j=i*3,x=pp[j],y=pp[j+1],z=pp[j+2],nx=nn[j],ny=nn[j+1],nz=nn[j+2];
+        let px=x,py=y,pz=z,ox=nx,oy=ny,oz=nz;
+        if(wu>1e-6){
+          px+=wu*(U[0]*x+U[4]*y+U[8]*z+ou.x-x);py+=wu*(U[1]*x+U[5]*y+U[9]*z+ou.y-y);pz+=wu*(U[2]*x+U[6]*y+U[10]*z+ou.z-z);
+          ox+=wu*(U[0]*nx+U[4]*ny+U[8]*nz-nx);oy+=wu*(U[1]*nx+U[5]*ny+U[9]*nz-ny);oz+=wu*(U[2]*nx+U[6]*ny+U[10]*nz-nz);
+        }
+        if(wf>1e-6){
+          px+=wf*(F[0]*x+F[4]*y+F[8]*z+of.x-x);py+=wf*(F[1]*x+F[5]*y+F[9]*z+of.y-y);pz+=wf*(F[2]*x+F[6]*y+F[10]*z+of.z-z);
+          ox+=wf*(F[0]*nx+F[4]*ny+F[8]*nz-nx);oy+=wf*(F[1]*nx+F[5]*ny+F[9]*nz-ny);oz+=wf*(F[2]*nx+F[6]*ny+F[10]*nz-nz);
+        }
+        pp[j]=px;pp[j+1]=py;pp[j+2]=pz;const inv=1/Math.sqrt(Math.max(1e-16,ox*ox+oy*oy+oz*oz));
+        nn[j]=ox*inv;nn[j+1]=oy*inv;nn[j+2]=oz*inv;
+      }p.needsUpdate=a.needsUpdate=true;
+    }d.inertiaDirty=true;
+  }
+  function applyInertia(pose){
+    let weight=1;
+    if(!chooseInertia(pose,1)){
+      let lo=0,hi=1;for(let i=0;i<8;i++){const m=(lo+hi)*.5;if(chooseInertia(pose,m))lo=m;else hi=m;}weight=lo;
+      if(!chooseInertia(pose,weight)){weight=0;inertiaQ.identity();inertiaOffset.set(0,0,0);}
+    }
+    for(const o of [inertiaTorso,inertiaCoat]){o.position.copy(inertiaOrigin).add(inertiaOffset);o.quaternion.copy(inertiaQ);}
+    const shoulder=[],elbow=[];
+    for(const d of arms){
+      if(weight>0&&pose.dry>1e-6){deformInertialSleeve(d);shoulder.push(d.inertia.shoulder.length());elbow.push(d.inertia.elbow.distanceTo(d.elbow));}
+      else{shoulder.push(0);elbow.push(0);}
+    }
+    inertiaMetrics={active:weight>0&&pose.dry>1e-6,weight,pitch:pose.pitch*weight,roll:pose.roll*weight,yaw:pose.yaw*weight,down:pose.down*weight,forward:pose.forward*weight,shoulder,elbow,acceleration:pose.acceleration,turnRate:pose.turnRate,impact:pose.impact};
   }
   function prepareTail(data){
     const mesh=data.flap.children.find(m=>m.isMesh),g=mesh.geometry,p=g.attributes.position,uv=g.attributes.uv;
@@ -770,14 +921,30 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     }
     data.cloth=cloth;
   }
-  function bendTail(data,time,wind,lean){
+  function bendTail(data,time,wind,lean,inertialPose=null,poseWeight=1){
     const {g,p,base,w,waveA,waveB,indexed,map}=data.cloth,s=Math.sin(time*8.5+data.side*.9),c=Math.cos(time*8.5+data.side*.9);
     const arr=p.array;
+    let trail=0,lagLift=0,lagSide=0;
+    if(inertialPose){
+      // A free hem trails a thrust and swings opposite a turning change.
+      // Braking/landing raises the trailing hem rather than dragging it
+      // through the saddle. Existing traveling wave and fixed seam persist.
+      const act=inertialPose.dry*poseWeight,thrust=clamp(inertialPose.acceleration/21,0,1),brake=clamp(-inertialPose.acceleration/21,0,1),turnLag=clamp(inertialPose.turnRate/3,-1,1);
+      trail=act*(.021*inertialPose.load+.034*thrust-.020*brake);
+      lagLift=act*(.030*brake+.020*inertialPose.impact+.017*inertialPose.arc+.04*Math.max(0,inertialPose.pitch));
+      lagSide=act*(-.035*turnLag-.018*inertialPose.roll/.226+data.side*.008*Math.abs(turnLag));
+    }
     for(let k=0;k<p.count;k++){
       const j=k*3,flap=.052*(waveA[k]*c+waveB[k]*s);
-      arr[j]=base[j]-.115*wind*w[k]+flap;
-      arr[j+1]=base[j+1]+.042*wind*w[k]+.23*flap;
-      arr[j+2]=base[j+2]+(.082*lean+data.side*.025*wind)*w[k]+.35*flap;
+      if(inertialPose){
+        arr[j]=base[j]-.115*wind*w[k]+flap-trail*w[k];
+        arr[j+1]=base[j+1]+.042*wind*w[k]+.23*flap+lagLift*w[k];
+        arr[j+2]=base[j+2]+(.082*lean+data.side*.025*wind)*w[k]+.35*flap+lagSide*w[k];
+      }else{
+        arr[j]=base[j]-.115*wind*w[k]+flap;
+        arr[j+1]=base[j+1]+.042*wind*w[k]+.23*flap;
+        arr[j+2]=base[j+2]+(.082*lean+data.side*.025*wind)*w[k]+.35*flap;
+      }
     }
     p.needsUpdate=true;
     if(indexed){
@@ -791,11 +958,23 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
   if(motionRefined){
     // Re-parent only the upper body meshes and arm groups. The hip/boot
     // solver keeps the lower-body root in unbanked rider coordinates.
-    for(const mesh of fixed.children.slice())if(mesh.isMesh)torsoFrame.add(mesh);
-    for(const arm of arms){torsoFrame.add(arm.arm);setupArmFlex(arm);}
-    torsoFrame.add(upper);for(const tail of tails)prepareTail(tail);
+    if(inertial){
+      inertiaTorso=new THREE.Group();inertiaTorso.name='Visual inertial load pelvis';inertiaTorso.position.copy(inertiaOrigin);
+      const bodyFrame=new THREE.Group();bodyFrame.position.copy(inertiaOrigin).negate();inertiaTorso.add(bodyFrame);torsoFrame.add(inertiaTorso);
+      for(const mesh of fixed.children.slice())if(mesh.isMesh)bodyFrame.add(mesh);
+      // Canonical arm group, grip and tool parent matrices still use the
+      // approved V8.8 pivot. Skin only the changed sleeve above the wrist.
+      for(const arm of arms){torsoFrame.add(arm.arm);setupArmFlex(arm);}
+      inertiaCoat=new THREE.Group();inertiaCoat.name='Visual inertial coat pelvis';inertiaCoat.position.copy(inertiaOrigin);
+      const coatFrame=new THREE.Group();coatFrame.position.copy(inertiaOrigin).negate();inertiaCoat.add(coatFrame);torsoFrame.add(inertiaCoat);coatFrame.add(upper);
+    }else{
+      for(const mesh of fixed.children.slice())if(mesh.isMesh)torsoFrame.add(mesh);
+      for(const arm of arms){torsoFrame.add(arm.arm);setupArmFlex(arm);}
+      torsoFrame.add(upper);
+    }
+    for(const tail of tails)prepareTail(tail);
   }
-  function update({bank=0,time=0,drifting=false,airborne=false,boosting=false,diving=false}={}){
+  function update({bank=0,time=0,drifting=false,airborne=false,boosting=false,diving=false,speed=null,turnIntent=0,jumping=false,jumpProgress=0,jumpHeight=0,verticalSpeed=0,mountDepth=0}={}){
     // Shoulder pivot and hook movement follow balance: far arm stretches, inside arm
     // retracts. Hook and hand share the same pivot so the grasp cannot separate.
     const lean=clamp(bank,-.78,.78),wind=boosting?.16:airborne?.11:.035;
@@ -814,7 +993,8 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
       // Top row stays attached to the shoulders; the wind and side force
       // grow smoothly toward the free cloth hem, with a traveling fold.
       upper.rotation.set(0,0,0);
-      for(const tail of tails){tail.flap.rotation.set(0,0,0);bendTail(tail,time,.22+.78*push,lean);}
+      let inertiaPose=null;if(inertial){inertiaPose=motionDriver.update({bank,time,boosting,airborne,diving,speed,turnIntent,jumping,jumpProgress,jumpHeight,verticalSpeed,mountDepth});applyInertia(inertiaPose);}
+      for(const tail of tails){tail.flap.rotation.set(0,0,0);bendTail(tail,time,.22+.78*push,lean,inertiaPose?.dry>1e-6?inertiaPose:null,inertiaMetrics.weight);}
     }else{
       for(const {arm,side} of arms){
         const pull=drifting?side*lean:0;
@@ -942,5 +1122,5 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     let triangles=0,meshes=0;group.traverse(o=>{if(o.isMesh){meshes++;triangles+=(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3;}});
     const box=new THREE.Box3().setFromObject(group);return {triangles,meshes,assetMapsLoaded,min:box.min.toArray(),max:box.max.toArray(),hookContacts:getContactMetrics(),footContacts:getFootMetrics()};
   }
-  return {group,update,anchorToWorm,dispose,getRiderMetrics};
+  return {group,update,anchorToWorm,dispose,getRiderMetrics,getInertiaMetrics:()=>({...inertiaMetrics,shoulder:inertiaMetrics.shoulder.slice(),elbow:inertiaMetrics.elbow.slice()})};
 }

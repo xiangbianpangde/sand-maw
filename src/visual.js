@@ -608,7 +608,9 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     rider.visible=y+1.85>ground;
     rider.position.set(point.x,y,point.z);rider.rotation.set(0,-direction,0,'YXZ');
     const bank=clamp((w.driftAngle||w.tailSlip||0)*(w.drifting?.66:.45),-.78,.78);riderBank=lerp(riderBank,bank,.28);rider.rotateX(riderBank);
-    if(quality==='high'&&riderV3)riderV3.update({bank:riderBank,time,drifting:w.drifting,airborne:w.airborne,boosting:w.boosting,diving:w.diving});
+    if(quality==='high'&&riderV3)riderV3.update({bank:riderBank,time,drifting:w.drifting,airborne:w.airborne,boosting:w.boosting,diving:w.diving,
+      speed:w.speed,turnIntent:clamp(Math.atan2(Math.sin(w.angle-(w.prevAngle??w.angle)),Math.cos(w.angle-(w.prevAngle??w.angle)))*60/2.65,-1,1),
+      jumping:w.jumpTime>0,jumpProgress:w.jumpProgress||0,jumpHeight:jump,verticalSpeed:w.verticalSpeed||0,mountDepth:point.diveDepth});
     scarf.rotation.z=.14+Math.sin(time*8.8)*.09;scarf.rotation.y=Math.sin(time*7.4)*.13;
   }
 

@@ -10,7 +10,7 @@ const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),mix=(a,b,t)=>a+(b-a)*t;
 function bounds(p,start,count){const box=new THREE.Box3();for(let i=start;i<start+count;i++)box.expandByPoint(V().fromBufferAttribute(p,i));return {min:box.min.toArray(),max:box.max.toArray(),size:box.getSize(V()).toArray()};}
 test('SM050 actual fitted head, collar, upper torso and continuous harness replace original bulky silhouette within same mesh budget',()=>{
- const a=createRiderV3({tailoredApparel:false}),b=createRiderV3();
+ const a=createRiderV3({tailoredApparel:false}),b=createRiderV3({reactiveInertia:false});
  try{
   const ma=a.getRiderMetrics(),mb=b.getRiderMetrics();assert.equal(ma.triangles,86300);assert.equal(mb.triangles,72848);assert.equal(mb.meshes,24);assert.equal(ma.meshes,mb.meshes);
   assert.deepEqual(mb.min,ma.min);assert.deepEqual(mb.max,ma.max);
@@ -60,7 +60,7 @@ test('SM050 actual fitted head, collar, upper torso and continuous harness repla
 // shell rather than a rest ellipse or planar approximation.
 test('SM-050 actual ride keeps contact solver and dynamic coat exact; tailored upper garment maintains exact anchors and lower coat',()=>{
  const state=createGame({seed:14261226,aiCount:0,foodCount:0,worldSize:1000});state.status='playing';
- const a=createRiderV3({tailoredApparel:false}),b=createRiderV3(),skin=createWormV3(state.player,{quality:'high',own:true});
+ const a=createRiderV3({tailoredApparel:false}),b=createRiderV3({reactiveInertia:false}),skin=createWormV3(state.player,{quality:'high',own:true});
  const am=new THREE.Group(),bm=new THREE.Group();am.add(a.group);bm.add(b.group);
  const gear=[
   {mesh:b.group.getObjectByName('body & boots leather'),idx:Array.from({length:2*79*9},(_,i)=>i).filter(i=>Math.floor((i%(79*9))/9)>=43).filter((_,i)=>i%8===0)},
