@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {surfaceDustPlan} from './dust-emission.js';
+import {createGrooveLifetime} from './groove-lifetime.js';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const lerp=(a,b,t)=>a+(b-a)*t;
@@ -180,39 +181,34 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
     group.add(mesh);terrainTiles.push(mesh);
   }
   geometry.dispose();
-  const stampLast=new Map(),wakeLast=new Map();let updateClock=0,stampCount=0,trackDirty=false;
+  const stampLast=new Map(),wakeLast=new Map();let updateClock=0,stampCount=0,trackDirty=false,lastAge=-Infinity,ageDirty=false,trackUploads=0,ageOnlyUploads=0;
   // A minimum normalized distance field defines the entire trench cross-section
   // once, irrespective of the route's sample count. It prevents per-stamp caps,
   // repeated shoulder embossing and tooth-like intersections.
-  const field=new Float32Array(trackN*trackN);field.fill(Infinity);
+  const lifetime=createGrooveLifetime(trackN,bytes),{field,rgbTime}=lifetime,tileWide=Math.ceil(trackN/16);
   const smooth=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
   function stamp(x0,z0,x1,z1,r0,r1){
-    const dx=x1-x0,dz=z1-z0,L=Math.hypot(dx,dz);if(L<.005)return;
+    const dx=x1-x0,dz=z1-z0,L2=dx*dx+dz*dz;if(L2<.000025)return;
     const rad=Math.max(r0,r1)*1.82;
     const ix0=clamp(Math.floor((Math.min(x0,x1)-rad+half)*inv),0,trackN-1),ix1=clamp(Math.ceil((Math.max(x0,x1)+rad+half)*inv),0,trackN-1);
     const iz0=clamp(Math.floor((Math.min(z0,z1)-rad+half)*inv),0,trackN-1),iz1=clamp(Math.ceil((Math.max(z0,z1)+rad+half)*inv),0,trackN-1);
     for(let iz=iz0;iz<=iz1;iz++){
       const z=(iz+.5)/inv-half;
       for(let ix=ix0;ix<=ix1;ix++){
-        const x=(ix+.5)/inv-half,t=clamp(((x-x0)*dx+(z-z0)*dz)/(L*L),0,1);
-        const d=Math.hypot(x-x0-dx*t,z-z0-dz*t)/lerp(r0,r1,t),i=iz*trackN+ix,k=i*4;
-        if(d>1.82||d>=field[i])continue;
-        field[i]=d;
-        const cut=1-smooth(.36,1.06,d);
-        const berm=.86*smooth(.82,1.17,d)*(1-smooth(1.17,1.77,d));
-        const scrapes=.43*smooth(.56,.77,d)*(1-smooth(.77,1.,d));
-        bytes[k]=Math.round(berm*255*(1-cut));
-        bytes[k+1]=Math.round(cut*255);
-        bytes[k+2]=Math.round(scrapes*255);
-        // A is reserved for the distinct, raised submerged wake.
+        const x=(ix+.5)/inv-half,t=clamp(((x-x0)*dx+(z-z0)*dz)/L2,0,1);
+        const zx=x-x0-dx*t,zz=z-z0-dz*t,r=lerp(r0,r1,t),distance2=zx*zx+zz*zz,i=iz*trackN+ix;
+        if(distance2>r*r*1.82*1.82)continue;
+        const d=Math.sqrt(distance2)/r;
+        if(Math.fround(d)>field[i]&&lastElapsed-rgbTime[i]<=34)continue;
+        if(lifetime.stampTrench(i,d,(iz>>4)*tileWide+(ix>>4)))trackDirty=true;
       }
     }
-    stampCount++;trackDirty=true;
+    stampCount++;
   }
   // Deposited sand is a low, positive wake; unlike a surface worm it does
   // not excavate a deep trench, and an older trench is still retained in RGB.
   function stampWake(x0,z0,x1,z1,r0,r1){
-    const dx=x1-x0,dz=z1-z0,L=Math.hypot(dx,dz);if(L<.005)return;
+    const dx=x1-x0,dz=z1-z0,L2=dx*dx+dz*dz;if(L2<.000025)return;
     const rad=Math.max(r0,r1)*1.65;
     const ix0=clamp(Math.floor((Math.min(x0,x1)-rad+half)*inv),0,trackN-1),ix1=clamp(Math.ceil((Math.max(x0,x1)+rad+half)*inv),0,trackN-1);
     const iz0=clamp(Math.floor((Math.min(z0,z1)-rad+half)*inv),0,trackN-1),iz1=clamp(Math.ceil((Math.max(z0,z1)+rad+half)*inv),0,trackN-1);
@@ -220,12 +216,12 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
     for(let iz=iz0;iz<=iz1;iz++){
       const z=(iz+.5)/inv-half;
       for(let ix=ix0;ix<=ix1;ix++){
-        const x=(ix+.5)/inv-half,t=clamp(((x-x0)*dx+(z-z0)*dz)/(L*L),0,1);
-        const d=Math.hypot(x-x0-dx*t,z-z0-dz*t)/lerp(r0,r1,t);
+        const x=(ix+.5)/inv-half,t=clamp(((x-x0)*dx+(z-z0)*dz)/L2,0,1);
+        const zx=x-x0-dx*t,zz=z-z0-dz*t,d=Math.sqrt(zx*zx+zz*zz)/lerp(r0,r1,t);
         if(d>1.65)continue;
         const ridge=(1-smooth(.06,.92,d))*.78+.29*smooth(.73,1.08,d)*(1-smooth(1.08,1.65,d));
-        const k=(iz*trackN+ix)*4+3,v=Math.round(ridge*255);
-        if(v>bytes[k]){bytes[k]=v;changed=true;}
+        const i=iz*trackN+ix,v=Math.round(ridge*255);
+        if(lifetime.stampWake(i,v,(iz>>4)*tileWide+(ix>>4)))changed=true;
       }
     }
     if(changed){wakeStamps++;trackDirty=true;}
@@ -318,14 +314,17 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
     }
   }
   function reset(){
-    bytes.fill(0);field.fill(Infinity);tracks.needsUpdate=true;stampLast.clear();wakeLast.clear();stampCount=wakeStamps=sandBursts=activeSwells=0;
+    lifetime.reset();trackDirty=false;ageDirty=false;lastAge=-Infinity;trackUploads=ageOnlyUploads=0;tracks.needsUpdate=true;stampLast.clear();wakeLast.clear();stampCount=wakeStamps=sandBursts=activeSwells=0;
     for(const c of swellCenters)c.set(0,0,1,0);
     lastBurstTime=-1;for(const p of particles)p.life=0;for(const p of sprayPool)p.life=0;sprayHead=activeSpray=0;cloudGeo.instanceCount=0;grainGeo.setDrawRange(0,0);lastElapsed=-1;emitClock=0;updateClock=0;surfaceTick=0;
   }
   function update(state,camera,dt=0){
     if(!state?.player)return;
     if(Number.isFinite(state.elapsed)&&state.elapsed<lastElapsed-.1)reset();
+    const elapsedBefore=lastElapsed;
     lastElapsed=state.elapsed||0;
+    if(lifetime.setTime(lastElapsed)){tracks.needsUpdate=true;stampLast.clear();wakeLast.clear();lastAge=-Infinity;trackDirty=false;ageDirty=false;}
+    const timeJump=elapsedBefore>=0&&lastElapsed-elapsedBefore>.5;
     const worms=state.worms||[], hero=state.player;updateClock+=dt;emitClock+=dt;
     activeSwells=0;
     const sorted=worms.filter(w=>w.alive!==false&&diving(w)&&progress(w)>.015&&Math.hypot(hero.x-w.x,hero.z-w.z)<85).sort((a,b)=>(a.id===hero.id?-1:b.id===hero.id?1:Math.hypot(hero.x-a.x,hero.z-a.z)-Math.hypot(hero.x-b.x,hero.z-b.z)));
@@ -367,7 +366,8 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
         sandBursts++;
       }
     }
-    if(updateClock>=.032){
+    const stampTick=updateClock>=.032;
+    if(stampTick){
       updateClock%=.032;
       for(const w of worms){
         if(w.alive===false||Math.hypot(hero.x-w.x,hero.z-w.z)>105){stampLast.delete(w.id);wakeLast.delete(w.id);continue;}
@@ -385,7 +385,19 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
         }
         history.set(w.id,current);
       }
-      if(trackDirty){tracks.needsUpdate=true;trackDirty=false;}
+    }
+    // Every tile is sampled at most once per 0.4 seconds while fading.
+    // Spread up to 48 due tiles (12,288 texels) across existing trace ticks.
+    // While idle, age CPU work is still bounded but texture uploads are
+    // coalesced to at most 4/sec; moving stamps flush both kinds together.
+    // Explicit large game-time seeks reconcile all due cells immediately.
+    const stamped=trackDirty;
+    if(timeJump||stampTick){
+      if(lifetime.retire(timeJump?Infinity:48))ageDirty=true;
+    }
+    if(trackDirty||(ageDirty&&(timeJump||(stampTick&&lastElapsed-lastAge>=.25-1e-7)))){
+      tracks.needsUpdate=true;trackDirty=false;ageDirty=false;lastAge=lastElapsed;
+      trackUploads++;if(!stamped)ageOnlyUploads++;
     }
     if(emitClock>=.038 && state.status!=='ready' && (state.elapsed||0)>.12){
       emitClock%=.038;
@@ -464,6 +476,6 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
     cloudGeo.instanceCount=alive.length;for(const k of ['aCenter','aRadius','aAlpha','aSeed'])cloudGeo.attributes[k].needsUpdate=true;
     grainGeo.setDrawRange(0,g);grainGeo.attributes.position.needsUpdate=true;grainGeo.attributes.aOpacity.needsUpdate=true;
   }
-  return {group,update,reset,metrics:()=>({traceStamps:stampCount,wakeStamps,sandBursts,activeSwells,activeSpray,dustBillboards:cloudGeo.instanceCount,assetMapsLoaded,dynamicTrackAtlas:trackN,terrainTriangles:N*N*2,tileCount:terrainTiles.length}),
+  return {group,update,reset,metrics:()=>({traceStamps:stampCount,wakeStamps,sandBursts,activeSwells,activeSpray,dustBillboards:cloudGeo.instanceCount,assetMapsLoaded,dynamicTrackAtlas:trackN,grooveLifetime:{...lifetime.metrics(),trackUploads,ageOnlyUploads},terrainTriangles:N*N*2,tileCount:terrainTiles.length}),
     dispose(){disposed=true;for(const tx of loadedTextures)tx.dispose();scene.remove(group);tracks.dispose();terrainMaterial.dispose();for(const tile of terrainTiles)tile.geometry.dispose();cloudMat.dispose();cloudGeo.dispose();quad.dispose();grainMat.dispose();grainGeo.dispose();}};
 }
