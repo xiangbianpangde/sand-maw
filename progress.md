@@ -378,3 +378,17 @@
 
 - 精确R2生产实际软件WebGL2可信A/D转向2.247364/1.690955rad、松键0/0、主动指针重新接管1.467873/1.913501rad；C高位↔电影，S潜深4.662957→0浮出、骑手隐藏/恢复、playing fatal=null、toast清空。SFX双控件/storage关→开→关；显式Ultra保存medium不污染，390×844九控件均屏内无溢出/scrollWidth390。真实菜单品质转换high→medium→ultra→compat→high，回到HIGH实际71draw/341782tri与原先一致，无fatal；HIGH真实J跳跃maxJumpHeight3.0914467、骑手可见、playing。全部实际页面无JS错误。未验证实际物理触屏或代表性硬件GPU/FPS。
 - 发布前独立实际视频文件门禁GO：15秒静默原生MP4 SHA256 b0de9ae0bc34bc4635f32d523910f81763a0d71f0032469f128e2521d435ceeb，3组真实同状态静态对照（含诊断口部）+ 63帧连续真实native HIGH软件WebGL6fps固定步长运动抽样重复至24fps，真实J跳跃3.07895/攻击及S潜深5.146555→0完整回归。原生Library上传已核验，未宣称已交付；SM051待精确公开资源和实际用户交付后勾选。不是硬件帧率承诺。
+
+
+## SM-047 / SM-051 — PASS（V8.6口部独立公开及真实验收视频已交付）
+- GitHub main 9f7dd1f765d47ce8744f1e27940dff698b74ed3d/tree 3a284471f963e798f7e42605ae526fc4e2da525a，parent V8.5 eaf4c01fc2e6baf0d1fac72d98e0c1203e96d772。Site20公开源f46b92956111bdbd74d80c52282778848c8b28ea，部署北京时间20:36:10；全部11公开资产HTTP200精确SHA，JS index-C-IVjV3o.js 72dbbc2d23b466b1ba20706b16e0b97a6e41eb5c733503f3640a810ec69fe6ad/CSS原样。109/109+11/11，真实独立序数66.5→73（+6.5），实际原画10组、真实J攻击/跳跃和潜沙等操控通过。独立15秒静默实际MP4 SHA256 b0de9ae0bc34bc4635f32d523910f81763a0d71f0032469f128e2521d435ceeb，2026-12-27北京时间20:36:51已实际送达用户。63真实6fps固定步长运动帧重复24fps；非实际硬件帧率。保留V8.5/Site19回滚，#3仍开放、未修改Issue。
+- SM043实际原画完整私有记录：9组实际960×600/390×844含普通原画和前视诊断，游戏/相机/敌虫及四接触一致，0错误；draw/points/lines相同，可见骑手三角面减少13,216，深潜576000像素相同。独立序数56.5→55（−1.5），围巾遮挡装备、质感提升不足，本轮NO-GO，不发布。SM050整体贴身衣装仍独立开发，不混入。
+
+## SM-049 — PASS（技术与独立原画门禁；V8.7公开及视频待验收）
+- 精确公开V8.6主干9f7dd1f765d47ce8744f1e27940dff698b74ed3d / Site20 f46b92956111bdbd74d80c52282778848c8b28ea。仅src/desert-v3.js、test/groove-profile.test.mjs两文件，补丁SHA256 ce8ea86d349654aadfd404c0519dbd2a0a61b9eb8dafc3c14ecdec0b5d09c205，独立复制生产候选时与已测试全部src/test/dist逐字节一致。V8.6虫嘴、SM044远景、人物、物理和控制不变。
+- #2外部反馈t≈6s存在局部墙状高沙棱；独立既有V8.5 HIGH高位实际同类形态（seed14261226 t2.5, 5675 trace stamps, wake/swells/spray均0, static52/trace12），不是外部志愿者同一帧或输入。将既有RGB切沟深度系数.46→.30、边垄.31→.18，原trace/full一致高度及有限差分法线减峭；原A压力纹 .21×A×(1−G)、所有真实潜沙隆起、RGB/A atlas写入及寿命34–48秒不变。原切沟颜色、归一化支撑、门禁分支、绘制、纹理/几何预算及游戏规则不变。定向实际CPU量化横剖面峰-谷高度下降36.59%、邻采样最大斜率代理下降35.76–37.66%，不冒充真实GPU/FPS。
+- 精确V8.6独立完整JS110/110、controller11/11、生产构建index-B23uIuRP.js SHA256 a966669ecf20e648ce83a407238dbe74237f772c0abe47d544db95f87eec32c3，CSS保持SHA256 a8f6d7dbc448dbec569e7eda5944babf38023d1d375907287a2b8ada0c994aca。实际独立艺术与功能门禁见如下记录。
+- 独立实际 locked HIGH WebGL2 SwiftShader native960×600 DPR1 seed14261226，tracked/right drift/left drift/high2.5/high6/deep/emerge共7组实际同态原画、游戏/相机、RGBA atlas全部字节、绘制calls/tri/points/lines均一致，零JS/着色器错误。逐像素全等94.5977%/76.7458%/75.1380%/91.9870%/67.3356%/95.4227%/96.2446%，变化源为更低真实沙沟 relief及光照，不要求艺术改动的像素全等。独立序数64→70/100（+6），高位和漂移的壁状边坡更低、更自然，轨迹仍清楚；非参考相似率或3A。近景局部仍有较深沟，未声称外部所有同类现象完全消除。
+- 独立实际原画受控路线4秒冻结沉积、以游戏时间验证年龄5组及交叉重踩3组共8组，全部完整RGBA atlas零差字节、绘制与实际状态一致、零错误。t32/34旧沟G255/旧wake A199，t41 G139/A139，t49.2 G0/A18，t54 RGB/A全0，实际末帧576000 RGB像素全等。受控交叉t33中心[0,255,0,196]、t41[0,143,0,196]、t49.2强重踩[0,255,0,196]，弱重踩不覆强沟、未重踩老沟过期、同游戏时间暂停不衰减、reset清空。实际原画压力重叠两版FULL64，其余原terrain specialization/预热状态一致。A通道和压力源保留；与更浅RGB永久沟叠加的复合高度视觉预期变化，不改变潜沙行为。旧沟寿命与稀疏上传保持，非现实壁钟54秒比赛实录。
+- 精确生产实际软件WebGL2可信A/D转向2.332/2.610rad、松键差0/0、主动鼠标接管1.259/2.071rad、真实keydown/up及pointermove可信；C高位↔电影，S潜深4.8→0，骑手隐藏/恢复、playing fatal=null、toast清空；SFX双控件/storage关→开→关，显式Ultra未污染已保存medium。390×844九控件屏内无自身溢出、scrollWidth390。实际菜单high→medium→ultra→compat→high全ready，回原HIGH 71draw/341782tri与初始一致、显式low ready，全部页面错误0。低档路径源码不启动此HIGH地形专有shader，未进行新版低档逐像素A/B或代表性硬件GPU/FPS实测；#3独立保持开放，不冒充3A。
+- SM049技术与实际原画通过，SM052仍待实际独立视频文件门禁、精确同步公开GitHub/Site及用户视频交付后勾选。无SM043/046/050或其他候选混入，无Issue改动。保留V8.6回滚。

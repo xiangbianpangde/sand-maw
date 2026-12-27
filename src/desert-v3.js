@@ -36,7 +36,9 @@ export function createDesertV3({scene,worldSize=192,terrainHeight,vertexSpeciali
     uniform float uTrackSpan;
     vec2 trackUV(vec2 p){return p/uTrackSpan+.5;}
     vec4 traceAt(vec2 p){vec2 uv=trackUV(p);vec2 edge=smoothstep(vec2(0.),vec2(.015),uv)*smoothstep(vec2(0.),vec2(.015),1.-uv);return texture2D(tSandTracks,clamp(uv,0.,1.))*edge.x*edge.y;}
-    float traceH(vec2 p){vec4 t=traceAt(p);return -.46*t.g+.31*t.r+.21*t.a*(1.-t.g);}
+    // Surface trench/berm profile stays deep enough to read, but lower
+    // slopes avoid a wall-like lip. Independent deposited wake is unchanged.
+    float traceH(vec2 p){vec4 t=traceAt(p);return -.30*t.g+.18*t.r+.21*t.a*(1.-t.g);}
     uniform vec4 uDiveSwells[4];
     uniform vec4 uDiveAxes[4];
     float swellH(vec2 p){
@@ -158,7 +160,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight,vertexSpeciali
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.94,.85);')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular*=.64;');
     };
-    material.customProgramCacheKey=()=>mode===TERRAIN_VERTEX_FULL?'sand-v6-physical-submerged-wake':'sand-v6-physical-submerged-wake|vertex-mode-'+mode;
+    material.customProgramCacheKey=()=>mode===TERRAIN_VERTEX_FULL?'sand-v6-physical-submerged-wake|groove-relief-r3':'sand-v6-physical-submerged-wake|groove-relief-r3|vertex-mode-'+mode;
   }
   if(vertexSpecialization)terrainMaterials.forEach(installTerrainShader);
   else installTerrainShader(terrainMaterial,TERRAIN_VERTEX_FULL);
