@@ -8,7 +8,7 @@ import {terrainHeight} from '../src/terrain.js';
 const meshList=r=>{const m=[];r.group.traverse(o=>{if(o.isMesh)m.push(o);});return m;};
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),mix=(a,b,t)=>a+(b-a)*t;
 test('SM-026 original tailored hood, garment folds and dye preserve indexed geometry and material budget',()=>{
-  const a=createRiderV3({fineModel:false}),b=createRiderV3();
+  const a=createRiderV3({fineModel:false}),b=createRiderV3({tailoredApparel:false});
   try{
     const A=meshList(a),B=meshList(b),ma=a.getRiderMetrics(),mb=b.getRiderMetrics();
     assert.equal(mb.triangles,86300);assert.equal(mb.triangles,ma.triangles);
@@ -72,7 +72,7 @@ test('SM-026 original tailored hood, garment folds and dye preserve indexed geom
 });
 test('SM-026 matched actual game route preserves all animated contact anchors, garment clearance, and hidden dive state',()=>{
   const state=createGame({seed:14261226,aiCount:0,foodCount:0,worldSize:1000});state.status='playing';
-  const a=createRiderV3({fineModel:false}),b=createRiderV3(),skin=createWormV3(state.player,{quality:'high',own:true});
+  const a=createRiderV3({fineModel:false}),b=createRiderV3({tailoredApparel:false}),skin=createWormV3(state.player,{quality:'high',own:true});
   const am=new THREE.Group(),bm=new THREE.Group();am.add(a.group);bm.add(b.group);
   let hooks=0,feet=0,frames=0,hidden=0,bank=0,cloth=0;
   try{

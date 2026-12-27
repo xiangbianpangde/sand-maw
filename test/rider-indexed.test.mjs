@@ -18,6 +18,6 @@ test('rider indexed meshes preserve every ordered triangle corner and bound whil
         for(let j=0;j<n;j++)for(let t=0;t<aa.itemSize;t++)assert.equal(aa.array[j*aa.itemSize+t],bb.array[idx[j]*bb.itemSize+t],name);
       }
     }
-    assert.equal(triangles,86300);assert.ok(newVertices<oldVertices*.30);assert.deepEqual(legacy.getRiderMetrics(),candidate.getRiderMetrics());
+    assert.equal(triangles,72848);assert.ok(newVertices<oldVertices*.30);assert.deepEqual(legacy.getRiderMetrics(),candidate.getRiderMetrics());
   }finally{legacy.dispose();candidate.dispose();}
 });

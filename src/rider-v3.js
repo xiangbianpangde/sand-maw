@@ -74,7 +74,7 @@ function smoothRim(g,rows,sides,poles=false){
   }
   n.needsUpdate=true;return g;
 }
-function sweep(points,profile,{segments=48,sides=28,fold=.08,frequency=8,phase=0,taperEnds=false,tailored=false}={}){
+function sweep(points,profile,{segments=48,sides=28,fold=.08,frequency=8,phase=0,taperEnds=false,tailored=false,workwear=false}={}){
   const curve=new THREE.CatmullRomCurve3(points.map(p=>V(...p)),false,'centripetal');
   const frames=curve.computeFrenetFrames(segments,false),pts=[],uv=[],index=[];
   for(let i=0;i<=segments;i++){
@@ -87,7 +87,8 @@ function sweep(points,profile,{segments=48,sides=28,fold=.08,frequency=8,phase=0
       const bend=tailored?.62+.40*Math.exp(-Math.pow((t-.54)/.17,2)):1;
       const wrinkle=Math.sin(t*TAU*frequency+.66*Math.sin(a*3+t*5)+phase+(tailored?.67*Math.sin(a+t*7):0))*fold*wrinkleEnvelope*bend;
       const fold2=Math.sin(t*TAU*(frequency*1.83)+Math.sin(a*6+phase))*fold*(tailored?.27:.44);
-      const longitudinal=tailored?.025*Math.cos(a*4+Math.sin(t*8+phase)*.8)+.010*Math.sin(a*9+t*15):.022*Math.cos(a*5+Math.sin(t*8+phase)*.75)+.012*Math.sin(a*11+t*19);
+      const longitudinal=workwear?.043*Math.cos(a*3+.5*Math.sin(t*6+phase))+.014*Math.sin(a*5+t*8)
+        :tailored?.025*Math.cos(a*4+Math.sin(t*8+phase)*.8)+.010*Math.sin(a*9+t*15):.022*Math.cos(a*5+Math.sin(t*8+phase)*.75)+.012*Math.sin(a*11+t*19);
       const cap=taperEnds?Math.max(.03,Math.min(1,t*16,(1-t)*16)):1;
       const s=(1+wrinkle+fold2+longitudinal)*cap;
       const p=c.clone().addScaledVector(n,Math.cos(a)*rA*s).addScaledVector(b,Math.sin(a)*rB*s);
@@ -97,8 +98,12 @@ function sweep(points,profile,{segments=48,sides=28,fold=.08,frequency=8,phase=0
   for(let i=0;i<segments;i++)for(let j=0;j<sides;j++){const a=i*(sides+1)+j,b=a+1,c=a+sides+1,d=c+1;index.push(a,b,c,b,d,c);}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(index);g.computeVertexNormals();return tailored?smoothRim(g,segments,sides):g;
 }
-function torsoLoft(fine=false){
-  const sections=[
+function torsoLoft(fine=false,fit=false){
+  const sections=fit?[
+    [.43,-.022,.108,.154],[.46,-.021,.129,.169],[.51,-.015,.132,.172],[.57,-.004,.139,.166],
+    [.61,.006,.149,.178],[.67,.017,.156,.192],[.73,.029,.162,.210],[.79,.040,.164,.220],
+    [.84,.052,.149,.222],[.89,.074,.125,.186],[.935,.084,.081,.103]
+  ]:[
     [.43,-.022,.115,.164],[.46,-.021,.138,.18],[.51,-.015,.145,.186],[.57,-.004,.151,.178],
     [.61,.006,.163,.192],[.67,.017,.170,.207],[.73,.029,.176,.226],[.79,.040,.179,.237],
     [.84,.052,.166,.247],[.89,.074,.144,.214],[.935,.084,.094,.105]];
@@ -109,7 +114,7 @@ function torsoLoft(fine=false){
     for(let a=0;a<=S;a++){
       const q=a/S*TAU,back=Math.max(0,-Math.cos(q));
       // Trapezius/shoulder blades and gathered fabric at waist, stitched back seam.
-      const blades=back*.033*Math.exp(-Math.pow((y-.77)/.11,2))*Math.pow(Math.abs(Math.sin(q)),1.25);
+      const blades=back*(fit?.019:.033)*Math.exp(-Math.pow((y-.77)/.11,2))*Math.pow(Math.abs(Math.sin(q)),1.25);
       const folds=(Math.sin(t*TAU*6.4+Math.sin(q*3)*1.3)*.009+Math.sin(t*TAU*12+q*4)*.004)*(.4+.6*Math.sin(Math.PI*t));
       const spine=back*.009*Math.exp(-Math.pow(Math.sin(q)/.19,2));
       // Low-frequency drape is concentrated at the cinched waist and shoulders;
@@ -124,7 +129,13 @@ function torsoLoft(fine=false){
         +.012*Math.exp(-Math.pow((backAcross+.50-.26*vertical)/.22,2))
       ):0;
       const tension=fine?.006*back*Math.sin(q*3+y*10)*Math.exp(-Math.pow((y-.73)/.16,2)):0;
-      const x=cx+Math.cos(q)*(rx+folds+blades-spine+gather+tension+rearFold),z=Math.sin(q)*(rz+folds*.66+gather*.52);
+      // Fitted body cut: narrower scapular mass and long cloth
+      // tension folds leading to the cinched waist, not a padded back.
+      const fittedFold=fit?back*Math.exp(-Math.pow((y-.718)/.145,2))*(
+        .013*Math.exp(-Math.pow((backAcross+.32-.26*vertical)/.16,2))
+        -.010*Math.exp(-Math.pow((backAcross+.12-.26*vertical)/.12,2))
+        +.011*Math.exp(-Math.pow((backAcross-.52+.28*vertical)/.18,2))):0;
+      const x=cx+Math.cos(q)*(rx+folds+blades-spine+gather+tension+rearFold+fittedFold),z=Math.sin(q)*(rz+folds*.66+gather*.52);
       pts.push(x,y,z);uv.push(a/S,t);
     }
   }
@@ -166,14 +177,46 @@ function tailoredHoodPoint(t,a){
     y-.011*back*envelope+.006*Math.sin(a+.6)*envelope,
     cz+sz*(rz+folds));
 }
-function hoodOpening(t){return .20+.70*Math.pow(Math.sin(Math.PI*t),.82);}
-function tailoredHood(){
+// SM050: fitted skull-sized cloth cowl, not the previous wide squared
+// bag. Reduced cross-section around temples and nape; the crown has a
+// continuous cloth crest, and the fabric follows a human covered face.
+const FIT_HOOD_SECTIONS=[
+  [1.214,.073,0,0,-.008],
+  [1.205,.083,.046,.055,-.007],
+  [1.180,.093,.086,.091,-.005],
+  [1.146,.105,.108,.109,-.003],
+  [1.096,.113,.120,.117,0],
+  [1.049,.109,.117,.116,.002],
+  [1.003,.099,.108,.110,.003],
+  [.963,.084,.100,.107,.003],
+  [.928,.072,.103,.119,.004]
+];
+function fittedHoodPoint(t,a){
+  const k=t*(FIT_HOOD_SECTIONS.length-1),i=Math.min(FIT_HOOD_SECTIONS.length-2,Math.floor(k)),f=k-i;
+  const [y,cx,rx,rz,cz]=FIT_HOOD_SECTIONS[i].map((v,j)=>mix(v,FIT_HOOD_SECTIONS[i+1][j],f));
+  const ca=Math.cos(a),sa=Math.sin(a),back=Math.max(0,-ca);
+  const sx=Math.sign(ca)*Math.pow(Math.abs(ca),.94),sz=Math.sign(sa)*Math.pow(Math.abs(sa),.95);
+  const env=Math.sin(Math.PI*t)*(.76+.24*t);
+  const pleats=env*(.011*angleRidge(a,2.48+.59*t,.18)-.008*angleRidge(a,2.75+.53*t,.14)
+    +.013*angleRidge(a,3.82-.43*t,.19)-.007*angleRidge(a,4.10-.34*t,.14)+.003*Math.sin(a*4+t*4)*back);
+  return V(cx+sx*(rx+pleats)-.004*back*t*t,y-.005*back*env+.004*sa*env,cz+sz*(rz+pleats*.72));
+}
+function hoodOpening(t,fit=false){return fit?.19+.57*Math.pow(Math.sin(Math.PI*t),.85):.20+.70*Math.pow(Math.sin(Math.PI*t),.82);}
+function tailoredHood(fit=false){
   // 31 x 48 x 2 = 2976 triangles, the previous 48x32 sphere's budget.
   // The front is a genuine open edge, surrounding the wrapped face below.
   const rows=31,sides=48,pts=[],uv=[],idx=[];
   for(let i=0;i<=rows;i++){
-    const t=i/rows,opening=hoodOpening(t);
-    for(let j=0;j<=sides;j++){const u=j/sides,p=tailoredHoodPoint(t,opening+u*(TAU-2*opening));pts.push(p.x,p.y,p.z);uv.push(u,t);}
+    const t=i/rows,opening=hoodOpening(t,fit);
+    for(let j=0;j<=sides;j++){
+      const u=j/sides,a=opening+u*(TAU-2*opening),p=fit?fittedHoodPoint(t,a):tailoredHoodPoint(t,a);
+      if(fit){
+        // Turned cloth lip at the actual face opening, not a hard ring.
+        const edge=.0045*Math.exp(-Math.pow(Math.min(u,1-u)/.035,2))*Math.sin(Math.PI*t);
+        p.x+=Math.cos(a)*edge;p.z+=Math.sin(a)*edge;
+      }
+      pts.push(p.x,p.y,p.z);uv.push(u,t);
+    }
   }
   for(let i=0;i<rows;i++)for(let j=0;j<sides;j++){let a=i*(sides+1)+j,b=a+1,c=a+sides+1;idx.push(a,b,c,b,c+1,c);}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();
@@ -185,14 +228,14 @@ function tailoredHood(){
 }
 // Broad, irregular wrap follows a bias seam across the rear hood, ending
 // inside the neck scarf. This is actual draped surface with a raised edge.
-function hoodOverlapPoint(t,u){
-  const q=.13+.87*t,centre=2.80+.76*t,width=.17+.19*Math.sin(Math.PI*t*.7);
-  const a=centre+(u-.5)*width,p=tailoredHoodPoint(q,a);
-  const relief=.005+.009*Math.sin(Math.PI*u)*Math.sin(Math.PI*t*.8)+.003*Math.exp(-Math.pow((u-.14)/.14,2));
+function hoodOverlapPoint(t,u,fit=false){
+  const q=.13+.87*t,centre=fit?2.91+.35*t:2.80+.76*t,width=fit?.075+.038*Math.sin(Math.PI*t*.7):.17+.19*Math.sin(Math.PI*t*.7);
+  const a=centre+(u-.5)*width,p=fit?fittedHoodPoint(q,a):tailoredHoodPoint(q,a);
+  const relief=fit?.0016+.0031*Math.sin(Math.PI*u)*Math.sin(Math.PI*t*.8):.005+.009*Math.sin(Math.PI*u)*Math.sin(Math.PI*t*.8)+.003*Math.exp(-Math.pow((u-.14)/.14,2));
   p.x+=Math.cos(a)*relief;p.z+=Math.sin(a)*relief;
   return p;
 }
-function scarfCowl(){
+function scarfCowl(fit=false){
   // One contiguous gathered collar/shoulder cloak replaces the 4 torus
   // rings. Same 3840 triangles and fewer resident vertices (2015 vs 2132).
   const rows=30,sides=64,pts=[],uv=[],idx=[];
@@ -200,23 +243,24 @@ function scarfCowl(){
     const t=i/rows;
     for(let j=0;j<=sides;j++){
       const u=j/sides,a=u*TAU,ca=Math.cos(a),sa=Math.sin(a),back=Math.max(0,-ca),edge=Math.abs(sa);
-      const centre=.083-.045*t,rx=.138+.082*t,rz=.149+.103*t;
+      const centre=fit?.084-.018*t:.083-.045*t,rx=fit?.103+.045*t:.138+.082*t,rz=fit?.114+.057*t:.149+.103*t;
       const envelope=.30+.70*Math.sin(Math.PI*t*.93);
-      const fold=envelope*(
+      const fold=envelope*(fit?
+        .010*angleRidge(a,2.30+.83*t,.24)-.006*angleRidge(a,2.68+.83*t,.16)
+        +.009*angleRidge(a,4.25-.55*t,.24)-.005*angleRidge(a,4.61-.55*t,.18)+.003*Math.sin(a*4+t*6):
         .018*angleRidge(a,2.42+.91*t,.21)-.012*angleRidge(a,2.77+.91*t,.16)
-        +.014*angleRidge(a,4.22-.58*t,.23)-.009*angleRidge(a,4.56-.58*t,.18)
-        +.006*Math.sin(a*4+t*6)
+        +.014*angleRidge(a,4.22-.58*t,.23)-.009*angleRidge(a,4.56-.58*t,.18)+.006*Math.sin(a*4+t*6)
       );
-      const y=.967-.119*t-.052*t*back-.025*t*edge+.015*t*Math.sin(a+.7)
-        +.007*envelope*Math.sin(a*3+t*5);
+      const y=fit?.973-.090*t-.023*t*back-.012*t*edge+.009*t*Math.sin(a+.7)+.005*envelope*Math.sin(a*3+t*5):
+        .967-.119*t-.052*t*back-.025*t*edge+.015*t*Math.sin(a+.7)+.007*envelope*Math.sin(a*3+t*5);
       pts.push(centre+ca*(rx+fold),y,sa*(rz+fold*.75)+.006*t*Math.sin(a+1.3));uv.push(u,t);
     }
   }
   for(let i=0;i<rows;i++)for(let j=0;j<sides;j++){const a=i*(sides+1)+j,b=a+1,c=a+sides+1;idx.push(a,b,c,b,c+1,c);}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();return smoothRim(g,rows,sides);
 }
-function hoodGeo(fine=false){
-  if(fine)return tailoredHood();
+function hoodGeo(fine=false,fit=false){
+  if(fine)return tailoredHood(fit);
   const g=new THREE.SphereGeometry(1,48,32),p=g.attributes.position;
   for(let i=0;i<p.count;i++){
     const x=p.getX(i),y=p.getY(i),z=p.getZ(i),a=Math.atan2(z,x),rear=Math.max(0,-x);
@@ -225,7 +269,7 @@ function hoodGeo(fine=false){
   }
   p.needsUpdate=true;g.computeVertexNormals();return g;
 }
-function wrappedFace(){
+function wrappedFace(fit=false){
   const g=new THREE.SphereGeometry(1,32,24),p=g.attributes.position;
   for(let i=0;i<p.count;i++){
     const x=p.getX(i),y=p.getY(i),z=p.getZ(i),front=Math.max(0,x);
@@ -233,29 +277,168 @@ function wrappedFace(){
     // no exposed eyes/skin or face geometry copied from another asset.
     const bridge=.014*front*Math.exp(-Math.pow((y-.05)/.47,2)-Math.pow(z/.34,2));
     const folds=.0045*front*Math.sin(y*8+z*4)*Math.exp(-Math.pow((y+.40)/.65,2));
-    p.setXYZ(i,.175+x*.064+bridge+folds,1.045+y*.103,z*.105*(1-.06*Math.max(0,-y)));
+    if(fit){
+      const brow=.005*front*Math.exp(-Math.pow((y-.36)/.16,2));
+      const gathered=.0045*front*Math.sin(y*9+z*5+.3)*Math.exp(-Math.pow((y+.52)/.48,2));
+      p.setXYZ(i,.162+x*.062+bridge*.82+brow+gathered,1.051+y*.097,z*.093*(1-.09*Math.max(0,-y)));
+    }else p.setXYZ(i,.175+x*.064+bridge+folds,1.045+y*.103,z*.105*(1-.06*Math.max(0,-y)));
   }
   p.needsUpdate=true;g.computeVertexNormals();return smoothRim(g,24,32,true);
 }
-function panel(side,back=true){
+function panel(side,back=true,fit=false){
   const P=[],UV=[],I=[],rows=28,cols=24;
   for(let r=0;r<=rows;r++)for(let j=0;j<=cols;j++){
-    const t=r/rows,u=j/cols,spread=.205+.145*t-.035*Math.sin(t*Math.PI),z=side*(.015+u*spread+.020*t*t*Math.sin(u*5+side));
+    const t=r/rows,u=j/cols,spread=.205+.145*t-.035*Math.sin(t*Math.PI);let z=side*(.015+u*spread+.020*t*t*Math.sin(u*5+side));
     const fold=(.008+.038*t)*Math.sin(u*TAU*2.1+t*4.0+side*.9)+(.005+.015*t)*Math.sin(u*TAU*4.2-t*5.5+side);
     const wind=back?(.012+.020*t)*Math.sin(t*6+u*3+side*.9):0;
-    const x=-.097-.09*t-.20*t*t+fold*(.42+.58*t)+wind+.077*t*t*Math.cos(u*2.4+side)-.018*Math.sin(t*6.8+u*3.2);
-    const y=.882-(side<0?.62:.53)*t+(Math.sin(u*8+side*.8)*.045+.020*Math.sin(u*16+side))*t*t*t-.035*t*Math.sin(u*Math.PI);
+    let x=-.097-.09*t-.20*t*t+fold*(.42+.58*t)+wind+.077*t*t*Math.cos(u*2.4+side)-.018*Math.sin(t*6.8+u*3.2);
+    let y=.882-(side<0?.62:.53)*t+(Math.sin(u*8+side*.8)*.045+.020*Math.sin(u*16+side))*t*t*t-.035*t*Math.sin(u*Math.PI);
+    if(fit&&t<.43){
+      const v=1-t/.43,w=v*v*(3-2*v);
+      // Pattern-cut shoulder attachment slants down at sleeve rather than
+      // a horizontal pad. Open the centre slightly to reveal the fitted
+      // tunic, while all lower panel vertices and motion remain original.
+      z+=side*w*(.027*Math.pow(1-u,1.5)-.015*Math.pow(u,1.4));
+      y-=w*(.012+.025*u);
+      x+=w*(.006-.011*Math.exp(-Math.pow((u-.41)/.19,2)));
+    }
     P.push(x,y,z);UV.push(u,t);
   }
   for(let y=0;y<rows;y++)for(let j=0;j<cols;j++){const a=y*(cols+1)+j;I.push(a,a+1,a+cols+1,a+1,a+cols+2,a+cols+1);}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(UV,2));g.setIndex(I);g.computeVertexNormals();return g;
 }
 
-export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel=true}={}){
+// SM050 original continuous shoulder/waist harness. A fitted narrow woven
+// strap traverses the front, rounded shoulder and actual rear coat surface.
+// Sparse control coefficients describe seated cloth/gear geometry, not an
+// overlay plate. The tail ends tuck under the garment to the waist cinch.
+const HARNESS_R=9,HARNESS_FRONT_R=13,HARNESS_C=3;
+function basisCubic(t,n){
+  const x=t*(n-1),i=Math.floor(x),f=x-i,g=1-f;
+  return [[clamp(i-1,0,n-1),g*g*g/6],[clamp(i,0,n-1),(3*f*f*f-6*f*f+4)/6],
+    [clamp(i+1,0,n-1),(-3*f*f*f+3*f*f+3*f+1)/6],[clamp(i+2,0,n-1),f*f*f/6]];
+}
+export function harnessWeights(t,u,part='back'){
+  const m=new Map(),rows=part==='front'?HARNESS_FRONT_R:HARNESS_R;
+  for(const [i,a] of basisCubic(t,rows))for(const [j,b] of basisCubic(u,HARNESS_C)){
+    const q=i*HARNESS_C+j;m.set(q,(m.get(q)||0)+a*b);
+  }
+  return Array.from(m);
+}
+const HARNESS_FIT={"1":{"front":[0.0977902,0.0847362,0.0739188,0.1065275,0.0958441,0.0863043,0.1147261,0.111512,0.1058051,0.1122062,0.1019724,0.0955941,0.1470883,0.1413702,0.1283001,0.1471422,0.1401567,0.1306654,0.1463541,0.1346906,0.1234481,0.1681237,0.1545337,0.1367754,0.183126,0.1763519,0.1619447,0.1622765,0.1509542,0.1416713,0.1742199,0.1620748,0.147069,0.1819263,0.176672,0.163458,0.1525785,0.140746,0.1321085],"back":[-0.1135397,-0.108619,-0.089794,-0.1283945,-0.1367752,-0.1277335,-0.1248235,-0.1271872,-0.1348421,-0.1557855,-0.1450376,-0.1466732,-0.2015482,-0.1815237,-0.1651929,-0.1658774,-0.167999,-0.1617233,-0.1237948,-0.1260972,-0.1373807,-0.1385315,-0.1397455,-0.1443074,-0.1296436,-0.1321861,-0.1358339]},"-1":{"front":[0.0975022,0.1003659,0.0997543,0.0816294,0.0842854,0.090235,0.1102305,0.1194088,0.1223877,0.1042593,0.1203638,0.1322462,0.0996105,0.1122058,0.1267242,0.1296122,0.1430228,0.1541083,0.1400072,0.1611522,0.1740473,0.1233076,0.1355773,0.1510646,0.1503969,0.160619,0.1697193,0.1622187,0.1806486,0.1922969,0.1421093,0.153047,0.1669603,0.1593861,0.1666505,0.1735977,0.1413717,0.154476,0.1668007],"back":[-0.0782003,-0.0859039,-0.0958282,-0.0995885,-0.1018556,-0.1044594,-0.0921154,-0.1015559,-0.1178846,-0.1091106,-0.1215568,-0.1320027,-0.1352719,-0.1480504,-0.1536926,-0.1346731,-0.1420689,-0.1461467,-0.1528543,-0.152349,-0.1433083,-0.1354565,-0.133194,-0.128916,-0.1258235,-0.1232111,-0.1228387]}};
+export function harnessPattern(side,part,t,u){
+  const width=.028+.004*Math.sin(Math.PI*t),offset=(u-.5)*width;
+  if(part==='front'){
+    const y=.537+.334*t,z=side*(.093+.063*t+.008*Math.sin(Math.PI*t))+offset;
+    // Lower end threads beneath the front tunic before emerging visibly.
+    // Conceal the lower segment under the front tunic as in the
+    // accepted preflight. The denser snug front fit avoids adding shell
+    // intrusion during the partly emerged pose.
+    const reveal=clamp((t-.20)/.24,0,1);
+    // The right upper strap seats slightly more tightly against the
+    // covered chest/shoulder. The measured 3.6mm prefit air gap at
+    // this load crease becomes about 1.4mm, without moving the path.
+    const seat=side>0?.0022*Math.exp(-Math.pow((t-.82)/.080,2)-Math.pow((u-.25)/.20,2)):0;
+    const relief=mix(-.011,.0018,reveal*reveal*(3-2*reveal))+.0010*Math.sin(Math.PI*u)-seat;
+    return {y,z,relief};
+  }
+  const diagonal=t*t*(3-2*t),y=.857-.320*t,z=side*(.156-.130*diagonal+.003*Math.sin(Math.PI*t))+offset;
+  // The shoulder run is visible above the cloth; the lower load path is
+  // constrained to the fitted tunic, beneath the freely waving tail,
+  // instead of spanning air between a wind-extreme cape and the belt.
+  const tuck=clamp((t-.46)/.21,0,1),tuckWeight=tuck*tuck*(3-2*tuck);
+  return {y,z,relief:-.0052-.0020*Math.sin(Math.PI*u),tuck:tuckWeight};
+}
+// Actual cinch is an elliptical torus with a flattened rear cross-section.
+// Solve its outer section at the strap endpoint's Y=0.537 and Z, then
+// seat the end 1mm inside the leather. The transition is part of the
+// continuous ribbon, so a visible cloth overlap cannot leave a loose end.
+function cinchAttachmentX(z,front){
+  const dz=z/1.12,minor=Math.sqrt(.022*.022-.004*.004);let r=.175+minor;
+  for(let i=0;i<3;i++){
+    const ca=Math.sqrt(Math.max(0,1-dz*dz/(r*r))),q=front?0:clamp(ca/.7,0,1),w=q*q*(3-2*q);
+    r=.175+minor*(1-.60*w);
+  }
+  return -.02+(front?1:-1)*(.79*Math.sqrt(Math.max(0,r*r-dz*dz))-.001);
+}
+export function fittedHarness(side,lattice=HARNESS_FIT[side]){
+  const cols=8,frontRows=28,bridgeRows=14,backRows=36,pts=[],uv=[],idx=[];
+  const evalPoint=(part,t,u)=>{
+    const q=harnessPattern(side,part,t,u),base=harnessWeights(t,u,part).reduce((sum,[k,v])=>sum+lattice[part][k]*v,0);
+    const edge=part==='front'?clamp(1-t/.105,0,1):clamp((t-.88)/.12,0,1),join=edge*edge*(3-2*edge);
+    const x=mix(base+q.relief,cinchAttachmentX(q.z,part==='front'),join);
+    return V(x,q.y,q.z);
+  };
+  const push=(p,u,t)=>{pts.push(p.x,p.y,p.z);uv.push(u,t*5);};
+  const total=frontRows+bridgeRows+backRows;
+  for(let i=0;i<=total;i++)for(let j=0;j<=cols;j++){
+    const u=j/cols;let p;
+    if(i<=frontRows)p=evalPoint('front',i/frontRows,u);
+    else if(i<=frontRows+bridgeRows){
+      const t=(i-frontRows)/bridgeRows,a=evalPoint('front',1,u),b=evalPoint('back',0,u);
+      p=V(mix(a.x,b.x,t),mix(a.y,b.y,t)+.042*Math.sin(Math.PI*t),mix(a.z,b.z,t)+side*.005*Math.sin(Math.PI*t));
+    }else p=evalPoint('back',(i-frontRows-bridgeRows)/backRows,u);
+    push(p,u,i/total);
+  }
+  for(let i=0;i<total;i++)for(let j=0;j<cols;j++){const a=i*(cols+1)+j,b=a+1,c=a+cols+1;idx.push(a,c,b,b,c,c+1);}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(idx);g.computeVertexNormals();g.userData.loadedHarness=true;return g;
+}
+function flatCinch(){
+  // Front original shape stays exact at partially submerged poses. The
+  // rear arc is flattened into a broad leather cinch beneath the strap.
+  const g=new THREE.TorusGeometry(.175,.022,12,40);g.rotateX(Math.PI/2);
+  const p=g.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),z=p.getZ(i),r=Math.hypot(x,z),a=Math.atan2(z,x),q=clamp(-Math.cos(a)/.7,0,1),w=q*q*(3-2*q);
+    const k=(.175+(r-.175)*(1-.60*w))/r;p.setXYZ(i,x*k,p.getY(i),z*k);
+  }
+  g.computeVertexNormals();return smoothRim(g,12,40);
+}
+function sewnUtility(side){
+  // A sewn practical bag is flatter than the old cargo box. The body is
+  // softly squared, with a folded upper lap and structured taper.
+  const rows=22,sides=28,pts=[],uv=[],idx=[];
+  const profile=[[.536,.0018,.0018],[.540,.019,.025],[.554,.029,.033],[.569,.032,.036],
+    [.589,.034,.036],[.607,.030,.034],[.621,.025,.031],[.628,.013,.017],[.631,.0018,.0018]];
+  for(let i=0;i<=rows;i++){
+    const t=i/rows,k=t*(profile.length-1),j=Math.min(profile.length-2,Math.floor(k)),f=k-j;
+    const [y,rx,rz]=profile[j].map((v,k)=>mix(v,profile[j+1][k],f));
+    for(let j=0;j<=sides;j++){
+      const u=j/sides,a=u*TAU,ca=Math.cos(a),sa=Math.sin(a),sx=Math.sign(ca)*Math.pow(Math.abs(ca),.72),sz=Math.sign(sa)*Math.pow(Math.abs(sa),.71);
+      const crease=.003*Math.sin(Math.PI*t)*Math.sin(a*3+t*5+side);
+      const lap=.0045*Math.exp(-Math.pow((t-.72)/.073,2))*Math.max(0,-ca);
+      const x=-.125+(rx+crease)*sx-lap+.006*(t-.5),z=side*(.174+.004*Math.sin(Math.PI*t))+(rz+crease)*sz;
+      pts.push(x,y+.002*Math.sin(Math.PI*t)*sa,z);uv.push(u,t);
+    }
+  }
+  for(let i=0;i<rows;i++)for(let j=0;j<sides;j++){const a=i*(sides+1)+j,b=a+1,c=a+sides+1;idx.push(a,c,b,b,c,c+1);}
+  const low=pts.length/3,high=low+1;pts.push(-.128,.536,side*.174,-.122,.631,side*.174);uv.push(.5,0,.5,1);
+  for(let j=0;j<sides;j++){idx.push(low,j,j+1);const a=rows*(sides+1)+j;idx.push(high,a+1,a);}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();
+  const n=g.attributes.normal,v=V(0,0,0),w=V(0,0,0);
+  for(let i=0;i<=rows;i++){const a=i*(sides+1),b=a+sides;v.fromBufferAttribute(n,a).add(w.fromBufferAttribute(n,b)).normalize();n.setXYZ(a,v.x,v.y,v.z);n.setXYZ(b,v.x,v.y,v.z);}
+  g.userData.utilityPouch=true;return g;
+}
+function openBuckle(){
+  const shape=new THREE.Shape(),hole=new THREE.Path();
+  // Thin functional rectangular frame with actual through opening, not
+  // a solid cargo cube. The leather belt shows through the centre.
+  shape.moveTo(-.031,-.019);shape.quadraticCurveTo(-.031,-.022,-.027,-.022);
+  shape.lineTo(.027,-.022);shape.quadraticCurveTo(.031,-.022,.031,-.018);
+  shape.lineTo(.031,.018);shape.quadraticCurveTo(.031,.022,.027,.022);
+  shape.lineTo(-.027,.022);shape.quadraticCurveTo(-.031,.022,-.031,.018);shape.closePath();
+  hole.moveTo(-.022,-.013);hole.lineTo(-.022,.013);hole.lineTo(.022,.013);hole.lineTo(.022,-.013);hole.closePath();
+  shape.holes.push(hole);
+  const g=new THREE.ExtrudeGeometry(shape,{depth:.006,bevelEnabled:true,bevelThickness:.0013,bevelSize:.0013,bevelSegments:1,curveSegments:5,steps:1});
+  g.rotateY(Math.PI/2);return g;
+}
+export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel=true,tailoredApparel=true}={}){
+  const fit=fineModel&&tailoredApparel;
   const group=new THREE.Group();group.name='Original desert rider v3';
   const texturesA=texturePack('cloth'),texturesB=texturePack('leather',384);
-  const cloth=new THREE.MeshStandardMaterial({name:'Weathered woven cloth',color:0xffffff,vertexColors:true,...texturesA,normalScale:new THREE.Vector2(.72,.72),roughness:.94,metalness:0,side:THREE.DoubleSide,emissive:0x817261,emissiveIntensity:.070});
-  const leather=new THREE.MeshStandardMaterial({name:'Dusty worn leather',color:0xffffff,vertexColors:true,...texturesB,normalScale:new THREE.Vector2(.47,.47),roughness:.83,metalness:0,side:THREE.DoubleSide,emissive:0x675844,emissiveIntensity:.035});
+  const cloth=new THREE.MeshStandardMaterial({name:'Weathered woven cloth',color:0xffffff,vertexColors:true,...texturesA,normalScale:new THREE.Vector2(fit?.84:.72,fit?.84:.72),roughness:fit?.96:.94,metalness:0,side:THREE.DoubleSide,emissive:0x817261,emissiveIntensity:.070});
+  const leather=new THREE.MeshStandardMaterial({name:'Dusty worn leather',color:0xffffff,vertexColors:true,...texturesB,normalScale:new THREE.Vector2(fit?.43:.47,fit?.43:.47),roughness:fit?.75:.83,metalness:0,side:THREE.DoubleSide,emissive:0x675844,emissiveIntensity:.035});
   const metal=new THREE.MeshStandardMaterial({name:'Brushed dull tool iron',color:0xffffff,vertexColors:true,roughness:.59,metalness:.77});
   const dark=new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.86,metalness:0});
   const materials={cloth,leather,metal,dark}, geometries=[],builders=new Map();
@@ -301,6 +484,7 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     torsoFrame=newPart('Balanced upper body',[.025,-.517,0],torsoPivot);
   }
   function collect(target,g,material,color,position=[0,0,0],scale=[1,1,1],quaternion=null,worldY=0){
+    const loadBearing=g.userData.loadedHarness===true,utility=g.userData.utilityPouch===true;
     // Keep the original indexed topology for already-normalized geometry.
     // Expanding each triangle here disabled the GPU post-transform cache in
     // both the visible rider pass and the shadow pass. Preserve triangle
@@ -320,6 +504,10 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     for(let i=0;i<p.count;i++){
       const x=p.getX(i),y=p.getY(i)+worldY,z=p.getZ(i);
       let wear=fineModel?.94+.054*Math.sin(x*25+y*17+z*11)+.026*Math.cos(y*39-z*21)+.022*Math.sin(x*59+z*47):.92+.06*Math.sin(x*38+y*47+z*19)+.035*Math.cos(y*63-z*27);
+      if(loadBearing){
+        const u=g.attributes.uv.getX(i);wear*=.96+.10*clamp((.095-Math.min(u,1-u))/.095,0,1);
+      }
+      if(utility){const t=g.attributes.uv.getY(i);wear*=1-.075*Math.exp(-Math.pow((t-.73)/.045,2));}
       // Soft darker selvedge on the actual UV-map cloth tails, not an
       // added draw call. Muted dye / leather contrast is preserved under dust.
       if(fineModel&&target.name.startsWith('Free coat tail')){
@@ -331,8 +519,8 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
       if(fineModel&&material==='dark'&&y>.92){
         // A narrow shaded eye opening and broad overlapping cloth bands,
         // rather than an undifferentiated black oval. All surface is covered.
-        const eye=Math.exp(-Math.pow((y-(1.073+.055*z))/.009,2));
-        const fabric=.88+.12*Math.sin((y-.94)*66+z*16);
+        const eye=Math.exp(-Math.pow((y-(1.073+.055*z))/(fit?.0068:.009),2));
+        const fabric=fit?.90+.10*Math.sin((y-.94)*57+z*21):.88+.12*Math.sin((y-.94)*66+z*16);
         wear*=fabric*(1-.63*eye);
       }
       const darken=material==='dark'?.9:1;
@@ -370,46 +558,55 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     tube(target,left,.0018,'cloth',0x807260,40,5);tube(target,right,.0018,'cloth',0x746858,40,5);
   }
   // Broad shoulders, defined shoulder blades, waist gathering and natural garment volume.
-  collect(fixed,torsoLoft(fineModel),'cloth',fineModel?0x817d71:0x968c79);
-  sphere(fixed,[-.01,.49,0],[.143,.125,.182],'cloth',fineModel?0x615e55:0x645d50);
-  collect(fixed,hoodGeo(fineModel),'cloth',fineModel?0x928b7d:0x9c917e);
+  collect(fixed,torsoLoft(fineModel,fit),'cloth',fit?0x77736a:fineModel?0x817d71:0x968c79);
+  sphere(fixed,[-.01,.49,0],fit?[.134,.122,.172]:[.143,.125,.182],'cloth',fineModel?0x615e55:0x645d50);
+  collect(fixed,hoodGeo(fineModel,fit),'cloth',fit?0x938c7f:fineModel?0x928b7d:0x9c917e);
   // A second loosely wrapped cloth flap around the rear hood, thin and asymmetric.
   const hp=[],hu=[],hi=[],hn=36,hm=13;
   for(let i=0;i<=hn;i++)for(let j=0;j<=hm;j++){
     const a=.65+i/hn*(TAU-1.3),t=j/hm,rr=.130+.006*Math.sin(a*3+t*4)+.006*Math.sin(t*TAU+.6*a);
     if(fineModel){
-      const v=hoodOverlapPoint(i/hn,t);hp.push(v.x,v.y,v.z);
+      const v=hoodOverlapPoint(i/hn,t,fit);hp.push(v.x,v.y,v.z);
     }else hp.push(.104+Math.cos(a)*rr,1.078-t*.155+.009*Math.sin(a*3+t*5),Math.sin(a)*rr);
     hu.push(i/hn,t);
   }
   for(let i=0;i<hn;i++)for(let j=0;j<hm;j++){const a=i*(hm+1)+j,b=a+1,c=a+hm+1,d=c+1;if(fineModel)hi.push(a,b,c,b,d,c);else hi.push(a,c,b,b,c,d);}
-  const wrapG=new THREE.BufferGeometry();wrapG.setAttribute('position',new THREE.Float32BufferAttribute(hp,3));wrapG.setAttribute('uv',new THREE.Float32BufferAttribute(hu,2));wrapG.setIndex(hi);wrapG.computeVertexNormals();collect(fixed,wrapG,'cloth',fineModel?0x777165:0x8e8270);
-  if(fineModel)collect(fixed,wrappedFace(),'dark',0x665f52);
+  const wrapG=new THREE.BufferGeometry();wrapG.setAttribute('position',new THREE.Float32BufferAttribute(hp,3));wrapG.setAttribute('uv',new THREE.Float32BufferAttribute(hu,2));wrapG.setIndex(hi);wrapG.computeVertexNormals();collect(fixed,wrapG,'cloth',fit?0x827b6f:fineModel?0x777165:0x8e8270);
+  if(fineModel)collect(fixed,wrappedFace(fit),'dark',fit?0x746b5b:0x665f52);
   else sphere(fixed,[.175,1.045,0],[.064,.103,.105],'dark',0x3c3a33); // shaded face, only front visible
   if(fineModel){
-    collect(fixed,scarfCowl(),'cloth',0x837c70);
+    collect(fixed,scarfCowl(fit),'cloth',fit?0x777165:0x837c70);
     const seam=Array.from({length:9},(_,i)=>{
-      const t=i/8,v=hoodOverlapPoint(t,.12);return v.toArray();
+      const t=i/8,v=hoodOverlapPoint(t,.12,fit);return v.toArray();
     });
-    tube(fixed,seam,.0035,'cloth',0x837e72);
+    tube(fixed,seam,fit?.0019:.0035,'cloth',fit?0x898477:0x837e72);
   }else{
     for(let i=0;i<4;i++)ring(fixed,[.044,.932-i*.023,0],.108+i*.012,.016,'cloth',i%2?0x807666:0x615b50,[.82,1,1.05]);
     tube(fixed,[[.043,1.206,0],[-.024,1.174,0],[-.035,1.097,0],[-.029,1.012,0],[.006,.936,0]],.006,'cloth',0x4e493f);
   }
-  // Back panel seams: narrow piping and shoulder stitching, not a geometric armor block.
-  for(const side of [-1,1]){
+  // Preserve exact old clothing in the diagnostic mode.
+  if(!fit)for(const side of [-1,1]){
     tube(fixed,[[-.055,.86,side*.191],[-.121,.795,side*.15],[-.151,.716,side*.11],[-.147,.636,side*.10],[-.132,.565,side*.12]],.007,'cloth',0x4e4b40);
     softStrap(fixed,[[-.095,.869,side*.157],[-.143,.792,side*.159],[-.151,.724,side*.131],[-.151,.647,side*.095],[-.132,.555,side*.123]],.034,fineModel?0x4d4940:0x51483b);
     // Strap disappears beneath gathered shoulder fabric rather than ending in a rigid plate.
     collect(fixed,sweep([[.022,.873,side*.140],[-.041,.856,side*.186],[-.094,.821,side*.18]],[[.054,.053],[.058,.047],[.028,.038]],{segments:24,sides:20,fold:.07,frequency:3.7,taperEnds:true,tailored:fineModel}),'cloth',fineModel?0x756f62:0x746b5b);
   }
-  ring(fixed,[-.02,.533,0],.175,.022,'leather',0x493f32,[.79,1,1.12]);
-  rounded(fixed,[-.174,.537,0],[.043,.064,.088],.009,'metal',0x807362);
+  if(fit){
+    for(const side of [-1,1])collect(fixed,fittedHarness(side),'leather',0x4e4437);
+    collect(fixed,flatCinch(),'leather',0x554a3b,[-.02,.533,0],[.79,1,1.12]);
+    collect(fixed,openBuckle(),'metal',0x817461,[-.169,.537,0]);
+  }else{
+    ring(fixed,[-.02,.533,0],.175,.022,'leather',0x493f32,[.79,1,1.12]);
+    rounded(fixed,[-.174,.537,0],[.043,.064,.088],.009,'metal',0x807362);
+  }
   // Worn satchels and small stitched closures, independently shaded.
   for(const side of [-1,1]){
-    rounded(fixed,[-.11,.508,side*.19],[.13,.115,.092],.024,'leather',0x5b5040);
-    rounded(fixed,[-.171,.556,side*.19],[.028,.048,.094],.01,'cloth',0x6d614e);
-    tube(fixed,[[-.195,.549,side*.243],[-.209,.517,side*.244],[-.198,.476,side*.239]],.004,'cloth',0x8e8068);
+    if(fit)collect(fixed,sewnUtility(side),'leather',side<0?0x655744:0x5b5040);
+    else{
+      rounded(fixed,[-.11,.508,side*.19],[.13,.115,.092],.024,'leather',0x5b5040);
+      rounded(fixed,[-.171,.556,side*.19],[.028,.048,.094],.01,'cloth',0x6d614e);
+      tube(fixed,[[-.195,.549,side*.243],[-.209,.517,side*.244],[-.198,.476,side*.239]],.004,'cloth',0x8e8068);
+    }
     // Natural bent leg profile from hip through knee and calf to ankle, continuously lofted.
     const leg=newPart('Anchored leg '+side,[0,0,0],fixed);
     const hip=V(-.025,.517,side*.133),sole=V(-.12,.002,side*.407);
@@ -435,8 +632,8 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     }
     ring(boot,[-.215,.092,side*.407],.053,fineModel?.009:.012,'leather',0x5f5343,[1.12,1,1]);
     // A coat tail is a continuous cloth surface, hanging over the hip without floating.
-    const g=panel(side);g.translate(0,-(motionRefined?.882:.57),0);const flap=newPart('Free coat tail '+side,[0,0,0],upper);tails.push({flap,side});collect(flap,g,'cloth',fineModel?(side<0?0x858176:0x78746a):(side<0?0x968a76:0x887c6a));
-    tube(fixed,[[-.14,.575,side*.18],[-.23,.48,side*.225],[-.30,.415,side*.237]],.005,'cloth',0x514b40);
+    const g=panel(side,true,fit);g.translate(0,-(motionRefined?.882:.57),0);const flap=newPart('Free coat tail '+side,[0,0,0],upper);tails.push({flap,side});collect(flap,g,'cloth',fineModel?(side<0?0x858176:0x78746a):(side<0?0x968a76:0x887c6a));
+    if(!fit)tube(fixed,[[-.14,.575,side*.18],[-.23,.48,side*.225],[-.30,.415,side*.237]],.005,'cloth',0x514b40);
   }
   for(const side of [-1,1]){
     const shoulder=[.035,.843,side*.193],arm=newPart('Articulated hook arm '+side,shoulder);const armData={arm,side,tool:null,contact:null};arms.push(armData);
@@ -446,7 +643,22 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     // rest pose, retaining the same reach to the worm.
     const armPts=[[.035,.843,side*.193],[.066,.797,side*(motionRefined?.275:.305)],[.155,.684,side*elbowZ],[.297,.742,side*(motionRefined?.53:.565)],[.462,.799,side*.647]].map(local);
     armData.elbow=V(...local([.153,.686,side*elbowZ]));
-    collect(arm,sweep(armPts,fineModel?[[.064,.061],[.059,.056],[.053,.048],[.046,.042],[.033,.036]]:[[.071,.068],[.064,.062],[.057,.055],[.051,.047],[.033,.036]],{segments:56,sides:28,fold:fineModel?.074:.10,frequency:fineModel?4.7:7.2,phase:side,tailored:fineModel}), 'cloth',fineModel?0x80796e:0x908675);
+    const oldSleeveProfile=fineModel?[[.064,.061],[.059,.056],[.053,.048],[.046,.042],[.033,.036]]:[[.071,.068],[.064,.062],[.057,.055],[.051,.047],[.033,.036]];
+    const oldSleeveOptions={segments:56,sides:28,fold:fineModel?.074:.10,frequency:fineModel?4.7:7.2,phase:side,tailored:fineModel};
+    const sleeveG=sweep(armPts,oldSleeveProfile,oldSleeveOptions);
+    if(fit){
+      // Sculpt the shoulder/upper sleeve and retain the approved exact
+      // lower forearm/cuff shape beside the living shell during emergence.
+      const sculpt=sweep(armPts,[[.065,.058],[.055,.052],[.049,.047],[.044,.040],[.033,.036]],{...oldSleeveOptions,frequency:3.7,workwear:true});
+      const p=sleeveG.attributes.position,q=sculpt.attributes.position,uv=sleeveG.attributes.uv;
+      for(let i=0;i<p.count;i++){
+        const t=uv.getY(i);if(t>=.48)continue;
+        const v=1-t/.48,w=v*v*(3-2*v);
+        p.setXYZ(i,mix(p.getX(i),q.getX(i),w),mix(p.getY(i),q.getY(i),w),mix(p.getZ(i),q.getZ(i),w));
+      }
+      sculpt.dispose();sleeveG.computeVertexNormals();smoothRim(sleeveG,56,28);
+    }
+    collect(arm,sleeveG,'cloth',fit?0x827a6e:fineModel?0x80796e:0x908675);
     const elbow=local([.153,.686,side*elbowZ]);sphere(arm,elbow,fineModel?[.051,.035,.049]:[.059,.047,.053],'leather',0x5e5648);
     const wrist=local([.455,.798,side*.643]);sphere(arm,wrist,[.049,.038,.039],'leather',0x524a3d);
     const hand=local([.493,.811,side*.661]);sphere(arm,hand,fineModel?[.056,.036,.039]:[.059,.042,.041],'leather',0x493f34);

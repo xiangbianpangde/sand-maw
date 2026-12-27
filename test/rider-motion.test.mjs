@@ -12,7 +12,7 @@ test('SM-017 pelvic brace, continuous elbow flex, and anchored cloth waves prese
  const old=createRiderV3({motionRefined:false}),r=createRiderV3(),expanded=createRiderV3({indexedGeometry:false});
  try{
   assert.equal(r.getRiderMetrics().meshes,old.getRiderMetrics().meshes);
-  assert.equal(r.getRiderMetrics().triangles,86300);
+  assert.equal(r.getRiderMetrics().triangles,72848);
   const m=meshes(r),legacy=meshes(expanded);
   assert.equal(m.length,24);assert.ok(m.every(o=>o.geometry.index&&o.castShadow&&o.receiveShadow));
   const pivot=r.group.getObjectByName('Pelvic balance hinge');assert.ok(pivot);
