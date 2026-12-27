@@ -8,6 +8,7 @@ import {createDesertV3} from './desert-v3.js';
 import {CINEMA_SUN,CINEMA_FOG,createCinematicLighting,centerSunShadow} from './cinematic-lighting.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {billboardBounds,selectVisibleLabels} from './label-layout.js';
+import {cinematicChaseProfile} from './camera-framing.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
@@ -893,18 +894,18 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     const range=cameraRange,speed=Math.max(0,player.speed||0),drift=clamp(player.driftAngle||0,-1,1);
     // Match the close behind-rider composition: camera follows the rider's actual point
     // rather than orbiting the worm head from far away. Rider scale stays human.
-    const follow=Math.max(2.26,2.34+Math.min(.28,Math.max(0,speed-12)*.017));
     const rideBack=Math.max(1.25,range*1.6);
-    const back=rideBack+follow*(portrait?1.17:1);
     const rx=riderLocated?rider.position.x:camAnchor.x-fx*rideBack,rz=riderLocated?rider.position.z:camAnchor.z-fz*rideBack;
     const surfaceY=sandHeight(rx,rz);
     const rideY=riderLocated?rider.position.y:surfaceY+range*1.01+(player.jumpHeight||0)*.88;
     // Chase the traveling sand disturbance from above. Blend by actual depth
     // to keep the action in frame as rider follows the head underground.
     const diveCam=clamp(Math.max((player.diveProgress||0)*.85,riderDiveDepth/Math.max(2.8,range*2+2.8)),0,1);
+    const {follow,lift}=cinematicChaseProfile(width/height,speed,diveCam,Math.max(range,player.size||1));
+    const back=rideBack+follow*(portrait?1.17:1);
     const followDive=follow+4.2*diveCam;
     const side=drift*.62;
-    idealCam.set(rx-fx*followDive*(portrait?1.17:1)-fz*side,lerp(rideY+1.62,surfaceY+range*.85+4.1,diveCam),rz-fz*followDive*(portrait?1.17:1)+fx*side);
+    idealCam.set(rx-fx*followDive*(portrait?1.17:1)-fz*side,lerp(rideY+lift,surfaceY+range*.85+4.1,diveCam),rz-fz*followDive*(portrait?1.17:1)+fx*side);
     idealCam.y=Math.max(idealCam.y,sandHeight(idealCam.x,idealCam.z)+1.35);
     const ahead=12,lx=camAnchor.x+fx*ahead,lz=camAnchor.z+fz*ahead;
     idealLook.set(lerp(lx,player.x+fx*1.7,diveCam),lerp(idealCam.y-(back+ahead)*.22+clamp((player.terrainSlope||0)*1.4,-.6,.6),sandHeight(player.x+fx*1.7,player.z+fz*1.7)+.25,diveCam),lerp(lz,player.z+fz*1.7,diveCam));

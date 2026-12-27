@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {surfaceDustPlan} from './dust-emission.js';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const lerp=(a,b,t)=>a+(b-a)*t;
@@ -250,7 +251,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
   // Soft, irregular camera-facing billboards, larger than hardware point-sprite caps.
   // Genuine volume comes from sorted translucent layers and varying ground contact.
   const P=520,particles=Array.from({length:P},()=>({life:0,max:1,x:0,y:0,z:0,vx:0,vy:0,vz:0,r:0,k:0,seed:0}));
-  let head=0,emitClock=0,lastElapsed=-1;
+  let head=0,emitClock=0,lastElapsed=-1,surfaceTick=0;
   let lastBurstTime=-1;
   const random=rng(310473);
   const centers=new Float32Array(P*3), radii=new Float32Array(P), alphas=new Float32Array(P), seeds=new Float32Array(P);
@@ -291,11 +292,14 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
     vertexShader:`attribute float aOpacity;varying float vAlpha;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;gl_PointSize=clamp(44./max(1.,-mv.z),1.,3.5);vAlpha=aOpacity;}`,
     fragmentShader:`varying float vAlpha;void main(){float d=length(gl_PointCoord-.5)*2.;gl_FragColor=vec4(.52,.36,.20,vAlpha*(1.-smoothstep(.45,1.,d)));}`});
   const grains=new THREE.Points(grainGeo,grainMat);grains.frustumCulled=false;grains.renderOrder=13;group.add(grains);
-  function puff(x,z,y,r,strength,angle){
+  function puff(x,z,y,r,strength,angle,surface=false){
     const p=particles[head++%P], a=random()*TAU, s=(.9+random()*1.9)*strength;
     p.x=x+(random()-.5)*r*.48;p.y=y+.15+random()*.30;p.z=z+(random()-.5)*r*.48;
     p.vx=Math.cos(a)*s*.45-Math.cos(angle)*strength*.72+.32;p.vz=Math.sin(a)*s*.45-Math.sin(angle)*strength*.72+.15;p.vy=(.45+random()*1.18)*strength;
-    p.life=p.max=1.05+random()*1.10+strength*.13;p.r=r*(1.25+random()*.85);p.k=(.31+random()*.29)*clamp(strength*.58,.18,1.);p.seed=random()*220;
+    // Fewer emitted puffs may otherwise survive ring-buffer overwrites longer
+    // than legacy clouds. Bound the surface lifetime/expansion/opacity so
+    // concentrated drift does not raise the translucent billboard budget.
+    p.surface=surface;p.life=p.max=(1.05+random()*1.10+strength*.13)*(surface?.80:1);p.r=r*(1.25+random()*.85);p.k=(.31+random()*.29)*clamp(strength*.58,.18,1.)*(surface?.90:1);p.seed=random()*220;
   }
   // Physical granular ejecta share the existing grain draw call. Gravity and
   // terrain contact distinguish them from fine, slowly drifting dust volumes.
@@ -316,7 +320,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
   function reset(){
     bytes.fill(0);field.fill(Infinity);tracks.needsUpdate=true;stampLast.clear();wakeLast.clear();stampCount=wakeStamps=sandBursts=activeSwells=0;
     for(const c of swellCenters)c.set(0,0,1,0);
-    lastBurstTime=-1;for(const p of particles)p.life=0;for(const p of sprayPool)p.life=0;sprayHead=activeSpray=0;cloudGeo.instanceCount=0;grainGeo.setDrawRange(0,0);lastElapsed=-1;emitClock=0;updateClock=0;
+    lastBurstTime=-1;for(const p of particles)p.life=0;for(const p of sprayPool)p.life=0;sprayHead=activeSpray=0;cloudGeo.instanceCount=0;grainGeo.setDrawRange(0,0);lastElapsed=-1;emitClock=0;updateClock=0;surfaceTick=0;
   }
   function update(state,camera,dt=0){
     if(!state?.player)return;
@@ -385,10 +389,34 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
     }
     if(emitClock>=.038 && state.status!=='ready' && (state.elapsed||0)>.12){
       emitClock%=.038;
+      const phase=surfaceTick++;
       for(const w of worms){
         if(w.alive===false||Math.hypot(hero.x-w.x,hero.z-w.z)>75||(w.jumpHeight||0)>.4||w.airborne)continue;
         const r=w.size||1,a=w.angle||0, strong=w.boosting||w.drifting,depth=progress(w),force=strong?2.4:transitioning(w)?1.5:depth>.54?.48:.72;
-        const x=w.x-Math.cos(a)*r*.8,z=w.z-Math.sin(a)*r*.8;
+        const ca=Math.cos(a),sa=Math.sin(a);
+        const x=w.x-ca*r*.8,z=w.z-sa*r*.8;
+        // Real dive pressure fronts and granular entry/emergence stay on the
+        // existing path. Directional surface dust is purely visual.
+        if(!transitioning(w)&&depth===0){
+          const plan=surfaceDustPlan(w,w.id===hero.id,phase);
+          for(const d of plan.head){
+            const sx=w.x-ca*r*d.rear-sa*d.side*r*d.lat,sz=w.z-sa*r*d.rear+ca*d.side*r*d.lat;
+            puff(sx,sz,terrainHeight(sx,sz),r*d.radius,plan.force,d.axis,true);
+          }
+          const tailAvailable=w.id===hero.id&&w.body?.length>4;
+          if(plan.tail&&tailAvailable){
+            const b=w.body[Math.min(w.body.length-1,Math.floor(w.body.length*.27))],d=plan.tail;
+            const sx=b.x-ca*r*d.rear-sa*d.side*r*d.lat,sz=b.z-sa*r*d.rear+ca*d.side*r*d.lat;
+            puff(sx,sz,terrainHeight(sx,sz),r*d.radius,d.force,d.axis,true);
+          }
+          // Every legacy puff used ten random samples. Advance over omitted
+          // surface puffs so later dive/event/ballistic spray randomness is
+          // identical for the same fixed simulation and render steps.
+          const legacyCount=2+(w.id===hero.id&&strong?2:0)+(tailAvailable?1:0);
+          const emitted=plan.head.length+(plan.tail&&tailAvailable?1:0);
+          for(let i=emitted*10;i<legacyCount*10;i++)random();
+          continue;
+        }
         if(transitioning(w)&&w.id===hero.id)eject(x,z,r,a,4,.72);
         for(let side of [-1,1]){
           const sx=x-Math.sin(a)*side*r*(.86+depth*.30),sz=z+Math.cos(a)*side*r*(.86+depth*.30);
@@ -411,9 +439,9 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
     if(camera)alive.sort((a,b)=>(b.x-camera.position.x)**2+(b.y-camera.position.y)**2+(b.z-camera.position.z)**2-((a.x-camera.position.x)**2+(a.y-camera.position.y)**2+(a.z-camera.position.z)**2));
     for(let i=0;i<alive.length;i++){
       const p=alive[i],life=p.life/p.max,age=1-life,k=i*3;
-      centers[k]=p.x;centers[k+1]=p.y;centers[k+2]=p.z;radii[i]=p.r*(1+age*2.4);alphas[i]=p.k*Math.sin(Math.PI*clamp(life,0,1))*.93;seeds[i]=p.seed;
+      centers[k]=p.x;centers[k+1]=p.y;centers[k+2]=p.z;radii[i]=p.r*(1+age*(p.surface?1.20:2.4));alphas[i]=p.k*Math.sin(Math.PI*clamp(life,0,1))*.93;seeds[i]=p.seed;
       for(let j=0;j<2&&g<grainN;j++,g++){
-        const a=p.seed+j*3.14159,rr=p.r*(.4+age*1.7);grainPos[g*3]=p.x+Math.cos(a+age)*rr;grainPos[g*3+1]=p.y+Math.sin(a*2.+age*3.)*rr*.55;grainPos[g*3+2]=p.z+Math.sin(a+age)*rr;grainAlpha[g]=alphas[i]*.51;
+        const a=p.seed+j*3.14159,rr=p.r*(.4+age*(p.surface?1.05:1.7));grainPos[g*3]=p.x+Math.cos(a+age)*rr;grainPos[g*3+1]=p.y+Math.sin(a*2.+age*3.)*rr*.55;grainPos[g*3+2]=p.z+Math.sin(a+age)*rr;grainAlpha[g]=alphas[i]*.51;
       }
     }
     activeSpray=0;
