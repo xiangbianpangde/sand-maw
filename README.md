@@ -112,3 +112,5 @@ python3 scripts/iterate.py --max-sessions 3
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v
 ```
+
+**可选 GPU 诊断（实验，不是游戏更新）**：[自愿运行 SM069](https://sand-maw.livelypaper64.chatgpt.site/diagnostics/sm069/index.html) · [说明与源代码](diagnostics/sm069/README.md)。需手动开始，约四分钟，可随时停止；只在本地生成 JSON，提交公开 Issue 前请检查并删除不想公开的 GPU/设备信息。没有硬件提速结论。

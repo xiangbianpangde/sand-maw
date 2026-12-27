@@ -1,0 +1,123 @@
+--- a/src/desert-v3.js
++++ b/src/desert-v3.js
+@@ -131,7 +131,23 @@
+     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vDesertP;varying float vDiveRelief;\n'+(mode===TERRAIN_VERTEX_STATIC?'':trackGLSL))
+       .replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>\n'+normalSuffix)
+       .replace('#include <begin_vertex>','#include <begin_vertex>\n'+heightSuffix);
+-    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vDesertP;varying float vDiveRelief;\n'+trackGLSL+'\n'+noiseGLSL)
++    // The existing STATIC mode excludes every nonzero uploaded atlas texel's
++    // bilinear support throughout the tile, not merely at its vertices.
++    // FULL64 remains mandatory during any active pressure. Thus in STATIC
++    // tr=vec4(0) and vDiveRelief=0; all four tint factors are exactly 1.
++    // Keep the TRACE/FULL shader bytes and existing three prewarmed slots.
++    const traceTint=mode===TERRAIN_VERTEX_STATIC?'':`        vec4 tr=traceAt(p);float cut=tr.g;float edge=tr.r;
++        float choppy=fb(p*.83),loose=fb(p*.19+3.7);
++        float dark=cut*(.72+.28*choppy);
++        diffuseColor.rgb*=mix(vec3(1.),vec3(.23,.19,.16),dark*.88);
++        diffuseColor.rgb*=1.+edge*(.27+.22*loose);
++        diffuseColor.rgb*=1.-tr.b*(.14+.13*loose);
++        // Freshly churned grains are brighter along the ridge and darker at
++        // its edges; physically shaded terrain normals supply the main relief.
++        float turned=tr.a*(.12+.10*choppy);
++        diffuseColor.rgb*=1.+turned*(1.-cut)-min(.13,abs(vDiveRelief)*.075)*(.4+.6*loose);
++`;
++    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vDesertP;varying float vDiveRelief;\n'+(mode===TERRAIN_VERTEX_STATIC?'':trackGLSL)+'\n'+noiseGLSL)
+       .replace('#include <color_fragment>',`#include <color_fragment>
+         vec2 p=vDesertP.xz;
+         float broad=fb(p*.028),mottle=fb(p*.095+vec2(8.,-7.));
+@@ -146,21 +162,11 @@
+         float macro=1.10+.20*broad+.065*mottle;
+         diffuseColor.rgb*=macro+crest*.062;
+         diffuseColor.rgb*=mix(vec3(.98,.95,.91),vec3(1.13,1.06,.96),broad);
+-        vec4 tr=traceAt(p);float cut=tr.g;float edge=tr.r;
+-        float choppy=fb(p*.83),loose=fb(p*.19+3.7);
+-        float dark=cut*(.72+.28*choppy);
+-        diffuseColor.rgb*=mix(vec3(1.),vec3(.23,.19,.16),dark*.88);
+-        diffuseColor.rgb*=1.+edge*(.27+.22*loose);
+-        diffuseColor.rgb*=1.-tr.b*(.14+.13*loose);
+-        // Freshly churned grains are brighter along the ridge and darker at
+-        // its edges; physically shaded terrain normals supply the main relief.
+-        float turned=tr.a*(.12+.10*choppy);
+-        diffuseColor.rgb*=1.+turned*(1.-cut)-min(.13,abs(vDiveRelief)*.075)*(.4+.6*loose);
+-      `)
++${traceTint}      `)
+       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.94,.85);')
+       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular*=.64;');
+     };
+-    material.customProgramCacheKey=()=>mode===TERRAIN_VERTEX_FULL?'sand-v6-physical-submerged-wake|groove-relief-r3':'sand-v6-physical-submerged-wake|groove-relief-r3|vertex-mode-'+mode;
++    material.customProgramCacheKey=()=>mode===TERRAIN_VERTEX_FULL?'sand-v6-physical-submerged-wake|groove-relief-r3':(mode===TERRAIN_VERTEX_STATIC?'sand-v6-physical-submerged-wake|groove-relief-r3|static-fragment-v1|vertex-mode-0':'sand-v6-physical-submerged-wake|groove-relief-r3|vertex-mode-'+mode);
+   }
+   if(vertexSpecialization)terrainMaterials.forEach(installTerrainShader);
+   else installTerrainShader(terrainMaterial,TERRAIN_VERTEX_FULL);
+--- a/test/terrain-vertex-specialization.test.mjs
++++ b/test/terrain-vertex-specialization.test.mjs
+@@ -91,6 +91,17 @@
+    }
+    return false;
+  };
++ // Continuous fragment domain: check every nonzero RGBA texel's linear
++ // support against actual tile bounds, including A-only wake and seams.
++ const width=tiles[7].geometry.boundingBox.max.x-tiles[0].geometry.boundingBox.min.x;
++ const half=width/2,cell=width/8,texel=span/size;
++ const idx=v=>Math.max(0,Math.min(7,Math.floor((v+half)/cell)));
++ for(let k=0;k<data.length;k+=4)if(data[k]||data[k+1]||data[k+2]||data[k+3]){
++   const n=k/4,x=(n%size+.5)*texel-span/2,z=(Math.floor(n/size)+.5)*texel-span/2;
++   for(let tz=idx(z-texel-.005);tz<=idx(z+texel+.005);tz++)
++     for(let tx=idx(x-texel-.005);tx<=idx(x+texel+.005);tx++)
++       assert.notEqual(mode(tiles[tz*8+tx]),TERRAIN_VERTEX_STATIC,'static fragment intersects nonzero RGBA bilinear support');
++ }
+  const anyFront=(x,z)=>fronts.some(f=>f.w>=.002&&((x-f.x)/f.z)**2+((z-f.y)/f.z)**2<=12);
+  let checks=0;
+  for(const tile of tiles){
+@@ -162,8 +173,7 @@
+  step();assertFull();
+  assert.deepEqual(shaderFor(a[0]).uniforms.tSandTracks.value.image.data,shaderFor(b[0]).uniforms.tSandTracks.value.image.data);
+  a.forEach(t=>known.add(t.material));assert.equal(known.size,3);
+- // Shader programs share byte-for-byte original fragment code and all texture
+- // uniform references; the cheaper vertex snippets omit only proven zeros.
++ // TRACE/FULL keep original fragment code; STATIC only drops neutral trace tint.
+  const beforeToggle=Array.from(a,t=>t.material),textureBeforeToggle=shaderFor(a[0]).uniforms.tSandTracks.value;
+  const versionBeforeToggle=textureBeforeToggle.version;
+  assert.equal(d.setVertexSpecialization(false),false);
+@@ -176,7 +186,13 @@
+  const full=shaderFor(b[0]);
+  for(const material of known){
+    const shader=shaderFor({material}),m=mode({material});
+-   assert.equal(shader.fragmentShader,full.fragmentShader);
++   if(m===0){
++     assert.doesNotMatch(shader.fragmentShader,/traceAt|tSandTracks|choppy=fb|loose=fb/);
++     const stockCommon=full.fragmentShader.slice(full.fragmentShader.indexOf('float h2('),full.fragmentShader.indexOf('vec4 tr=traceAt(p)')).trim();
++     const staticCommon=shader.fragmentShader.slice(shader.fragmentShader.indexOf('float h2('),shader.fragmentShader.indexOf('#include <roughnessmap_fragment>')).trim();
++     assert.equal(staticCommon,stockCommon,'unchanged macro noise and base color');
++     assert.equal(shader.fragmentShader.slice(shader.fragmentShader.indexOf('#include <roughnessmap_fragment>')),full.fragmentShader.slice(full.fragmentShader.indexOf('#include <roughnessmap_fragment>')),'exact roughness and lighting');
++   }else assert.equal(shader.fragmentShader,full.fragmentShader);
+    assert.match(shader.vertexShader,/objectNormal=normalize/);
+    assert.match(shader.vertexShader,/vDesertP=transformed/);
+    if(m===0)assert.doesNotMatch(shader.vertexShader,/traceH\(position|swellH\(position|surfaceH\(position|texture2D/);
+@@ -225,3 +241,26 @@
+  Object.assign(player,{diveState:'submerged',diveProgress:1,diveDepth:4});g.elapsed+=.06;d.update(g,null,.06);assert.ok(tiles.every(x=>x.material===stock));assert.equal(d.prepareVertexVariants(renderer,{},null,false),false);assert.equal(attempts,0);
+  d.dispose();
+ });
++
++
++test('static fragment exhaustive continuous bilinear support across every atlas block',()=>{
++ const atlasSize=768,span=212,extent=422,tilesPerAxis=8,block=16,texel=span/atlasSize,side=extent/tilesPerAxis;
++ const c=createTerrainVertexCoverage({atlasSize,span,extent,tilesPerAxis,atlasBlock:block});
++ let checks=0;
++ for(let k=0;k<48*48;k++){
++   c.refreshUploadedTrace(fn=>fn(k));const modes=c.updateModes([]);
++   const ix=k%48*16,iz=Math.floor(k/48)*16,x0=(ix+.5)*texel-span/2-texel-.005,x1=(ix+15+.5)*texel-span/2+texel+.005,z0=(iz+.5)*texel-span/2-texel-.005,z1=(iz+15+.5)*texel-span/2+texel+.005;
++   for(let z=0;z<8;z++)for(let x=0;x<8;x++){
++     const l=-extent/2+x*side,b=-extent/2+z*side;
++     if(x1>=l&&x0<=l+side&&z1>=b&&z0<=b+side){assert.equal(modes[z*8+x],TERRAIN_VERTEX_TRACE);checks++;}
++   }
++ }
++ assert.ok(checks>=48*48);
++ const life=createGrooveLifetime(atlasSize),target=767*atlasSize+767;
++ life.stampWake(target,183);
++ assert.deepEqual(Array.from(life.bytes.slice(target*4,target*4+4)),[0,0,0,183]);
++ c.refreshUploadedTrace(life.visitActiveTiles);
++ assert.ok(c.updateModes([]).some(x=>x===TERRAIN_VERTEX_TRACE));
++ life.setTime(50);life.retire();c.refreshUploadedTrace(life.visitActiveTiles);
++ assert.ok(c.updateModes([]).every(x=>x===TERRAIN_VERTEX_STATIC));
++});
