@@ -99,7 +99,7 @@ const routeInputs={
 };
 function runRoute(name,input,legacy=false){
  const g=createGame(legacy?{seed:14261226,aiCount:0,foodCount:0,worldSize:1000}:{seed:14261226});g.status='playing';
- const a=createRiderV3({shellClearance:false}),b=createRiderV3(),skin=createWormV3(g.player,{own:true,quality:'high'}),A=new THREE.Group(),B=new THREE.Group();A.add(a.group);B.add(b.group);
+ const a=createRiderV3({shellClearance:false,bootClearance:false}),b=createRiderV3({bootClearance:false}),skin=createWormV3(g.player,{own:true,quality:'high'}),A=new THREE.Group(),B=new THREE.Group();A.add(a.group);B.add(b.group);
  const pairs=meshPairs(a,b),total={visible:0,hidden:0,hooks:0,feet:0,active:0,bootChanged:0,maxKneeShift:0,regions:{},frames:[]};let bank=0,sim=0;
  try{
   const steps=legacy?160:56,step=legacy?3:10;

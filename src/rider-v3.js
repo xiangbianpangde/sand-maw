@@ -533,14 +533,14 @@ export function advanceKneeRelief(previous,target,dt){
   if(dt<=1e-7)return previous;
   return previous+clamp(target-previous,-KNEE_RELEASE*dt,KNEE_RISE*dt);
 }
-function setupKneeRelief(data){
+function setupKneeRelief(data,enableCuff=false){
   const {leg,hip,sole,legPts,kneeX,kneeY,side}=data;
   const knee=V(kneeX-hip.x,kneeY-hip.y,side*.351-hip.z),
     ankle=V(-.199-hip.x,.084-hip.y,side*.407-hip.z),cuff=ankle.clone().sub(sole.clone().sub(hip));
   const curve=new THREE.CatmullRomCurve3(legPts.map(p=>V(...p).sub(hip)),false,'centripetal'),
     length=curve.getLength(),rows=58,stations=Array.from({length:rows+1},(_,i)=>curve.getPointAt(i/rows)),
     tangents=Array.from({length:rows+1},(_,i)=>curve.getTangentAt(i/rows).normalize());
-  const meshes=[],probeCells=new Map(),gradSteps=[],q=V(0,0,0),a=V(0,0,0),b=V(0,0,0),axis=V(0,0,0),tan=V(0,0,0);
+  const meshes=[],probeCells=new Map(),gradSteps=[],cuffGradSteps=[],q=V(0,0,0),a=V(0,0,0),b=V(0,0,0),axis=V(0,0,0),tan=V(0,0,0);
   // Project the small seam and leather pad to the same material station as
   // the loft rather than applying a discontinuous independently animated pad.
   function station(p){
@@ -556,6 +556,7 @@ function setupKneeRelief(data){
   for(const mesh of leg.children)if(mesh.isMesh){
     const g=mesh.geometry,pa=g.attributes.position,na=g.attributes.normal,uv=g.attributes.uv,
       P=pa.array.slice(),N=na.array.slice(),W=new Float32Array(pa.count),G=new Float32Array(pa.count*3),
+      CW=enableCuff?new Float32Array(pa.count):null,CG=enableCuff?new Float32Array(pa.count*3):null,
       baseBox=g.boundingBox.clone(),baseSphere=g.boundingSphere.clone(),
       loftCount=mesh.name.endsWith(' cloth')?(g.index?(rows+1)*31:rows*30*6):0;
     for(let i=0;i<pa.count;i++){
@@ -564,24 +565,26 @@ function setupKneeRelief(data){
       const t=i<loftCount?uv.getY(i):station(V(...p.toArray())),profile=kneeReliefEnvelope(t),r=clamp(t*rows,0,rows),ri=Math.min(rows-1,Math.floor(r));
       tan.copy(tangents[ri]).lerp(tangents[ri+1],r-ri).normalize().multiplyScalar(profile.dw/length);
       W[i]=profile.w;tan.toArray(G,j);
+      if(enableCuff){const c=calfCuffEnvelope(t);CW[i]=c.w;tan.copy(tangents[ri]).lerp(tangents[ri+1],r-ri).normalize().multiplyScalar(c.dw/length).toArray(CG,j);}
       if(profile.w>.16){
         p.fromArray(P,j);const key=Math.floor(p.x/.068)+','+Math.floor(p.y/.068)+','+Math.floor(p.z/.068),old=probeCells.get(key);
         if(!old||p.y<old.p.y)probeCells.set(key,{p:p.clone(),w:profile.w});
       }
     }
     pa.setUsage(THREE.DynamicDrawUsage);na.setUsage(THREE.DynamicDrawUsage);
-    meshes.push({g,pa,na,P,N,W,G,baseBox,baseSphere});
+    meshes.push({g,pa,na,P,N,W,G,CW,CG,baseBox,baseSphere});
   }
   // Sample the actual tangent envelope densely once; the per-pose Jacobian
   // safety cap requires only these 117 cheap dot products, not a vertex rescan.
   for(let i=0;i<=116;i++){
     const t=i/116,r=t*rows,ri=Math.min(rows-1,Math.floor(r));
     gradSteps.push(tangents[ri].clone().lerp(tangents[ri+1],r-ri).normalize().multiplyScalar(kneeReliefEnvelope(t).dw/length));
+    if(enableCuff)cuffGradSteps.push(tangents[ri].clone().lerp(tangents[ri+1],r-ri).normalize().multiplyScalar(calfCuffEnvelope(t).dw/length));
   }
   const probes=[...probeCells.values()];
-  data.relief={knee,ankle,cuff,kneeWeight,l1:knee.length(),l2:knee.distanceTo(ankle),meshes,probes,gradSteps,
+  data.relief={knee,ankle,cuff,kneeWeight,l1:knee.length(),l2:knee.distanceTo(ankle),meshes,probes,gradSteps,cuffGradSteps,
     gaps:new Float64Array(probes.length),world:V(0,0,0),up:V(0,0,0),disp:V(0,0,0),temp:V(0,0,0),inverse:new THREE.Matrix4(),
-    time:0,lastTime:null,lift:0,active:false,lastDx:0,lastDy:0,lastDz:0,metrics:{active:false,bootChanged:false,kneeShift:0,ankleError:0}};
+    time:0,lastTime:null,lift:0,active:false,lastDx:0,lastDy:0,lastDz:0,cuffActive:false,lastCx:0,lastCy:0,lastCz:0,cuffDisp:V(0,0,0),metrics:{active:false,bootChanged:false,kneeShift:0,ankleError:0}};
 }
 function reliefLengths(c,scale,dy){
   const k=c.temp.copy(c.knee).addScaledVector(c.up,dy*c.kneeWeight);
@@ -597,7 +600,7 @@ function reliefLegBounds(c,scale,cap){
   let a=0,b=cap;for(let i=0;i<9;i++){const m=(a+b)*.5;if(ok(m))a=m;else b=m;}
   return {cap:a,lo,hi};
 }
-function commitKneeRelief(c,lift){
+function commitKneeReliefOriginal(c,lift){
   const enabled=lift>1e-7;
   if(!enabled&&!c.active)return;
   const D=c.disp.copy(c.up).multiplyScalar(lift),dx=D.x,dy=D.y,dz=D.z;
@@ -631,10 +634,47 @@ function commitKneeRelief(c,lift){
   }
   c.active=enabled;
 }
-function refitKneeRelief(data,sample,contact){
+function commitKneeRelief(c,lift,cuffLift=0){
+  if(cuffLift<=1e-7){
+    if(c.cuffActive){c.active=true;c.lastDx=NaN;c.cuffActive=false;}
+    commitKneeReliefOriginal(c,lift);return;
+  }
+  const enabled=lift>1e-7,D=c.disp.copy(c.up).multiplyScalar(lift),C=c.cuffDisp.copy(c.up).multiplyScalar(cuffLift),
+    dx=D.x,dy=D.y,dz=D.z,cx=C.x,cy=C.y,cz=C.z;
+  if(c.cuffActive&&c.active===enabled&&dx===c.lastDx&&dy===c.lastDy&&dz===c.lastDz&&cx===c.lastCx&&cy===c.lastCy&&cz===c.lastCz)return;
+  c.lastDx=dx;c.lastDy=dy;c.lastDz=dz;c.lastCx=cx;c.lastCy=cy;c.lastCz=cz;
+  for(const {g,pa,na,P,N,W,G,CW,CG,baseBox,baseSphere} of c.meshes){
+    const out=pa.array,norm=na.array;
+    for(let i=0;i<W.length;i++){
+      const j=i*3,w=W[i],v=CW[i],gx=G[j],gy=G[j+1],gz=G[j+2],ax=CG[j],ay=CG[j+1],az=CG[j+2],nx=N[j],ny=N[j+1],nz=N[j+2];
+      // Completely untouched knee/pad/hip region uses original SM061 math
+      // byte-for-byte, including unchanged normals at zero weights.
+      if(v===0&&ax===0&&ay===0&&az===0){
+        if(!enabled){out[j]=P[j];out[j+1]=P[j+1];out[j+2]=P[j+2];norm[j]=nx;norm[j+1]=ny;norm[j+2]=nz;continue;}
+        out[j]=P[j]+dx*w;out[j+1]=P[j+1]+dy*w;out[j+2]=P[j+2]+dz*w;
+        if(w===0&&gx===0&&gy===0&&gz===0){norm[j]=nx;norm[j+1]=ny;norm[j+2]=nz;continue;}
+        const k=(dx*nx+dy*ny+dz*nz)/Math.max(.40,1+dx*gx+dy*gy+dz*gz),x=nx-k*gx,y=ny-k*gy,z=nz-k*gz,
+          inv=1/Math.max(1e-8,Math.sqrt(x*x+y*y+z*z));
+        norm[j]=x*inv;norm[j+1]=y*inv;norm[j+2]=z*inv;continue;
+      }
+      out[j]=P[j]+dx*w+cx*v;out[j+1]=P[j+1]+dy*w+cy*v;out[j+2]=P[j+2]+dz*w+cz*v;
+      const X=lift*gx+cuffLift*ax,Y=lift*gy+cuffLift*ay,Z=lift*gz+cuffLift*az;
+      if(X===0&&Y===0&&Z===0){norm[j]=nx;norm[j+1]=ny;norm[j+2]=nz;continue;}
+      const k=(c.up.x*nx+c.up.y*ny+c.up.z*nz)/Math.max(.40,1+c.up.x*X+c.up.y*Y+c.up.z*Z),
+        x=nx-k*X,y=ny-k*Y,z=nz-k*Z,inv=1/Math.max(1e-8,Math.sqrt(x*x+y*y+z*z));
+      norm[j]=x*inv;norm[j+1]=y*inv;norm[j+2]=z*inv;
+    }
+    g.boundingBox.min.copy(baseBox.min).add(c.temp.set(Math.min(0,dx)+Math.min(0,cx),Math.min(0,dy)+Math.min(0,cy),Math.min(0,dz)+Math.min(0,cz)));
+    g.boundingBox.max.copy(baseBox.max).add(c.temp.set(Math.max(0,dx)+Math.max(0,cx),Math.max(0,dy)+Math.max(0,cy),Math.max(0,dz)+Math.max(0,cz)));
+    g.boundingBox.expandByScalar(.000002);g.boundingSphere.center.copy(baseSphere.center).addScaledVector(D,.5).addScaledVector(C,.5);
+    g.boundingSphere.radius=baseSphere.radius+(D.length()+C.length())*.5+.000002;pa.needsUpdate=na.needsUpdate=true;
+  }
+  c.active=enabled;c.cuffActive=true;
+}
+function refitKneeRelief(data,sample,contact,defer=false){
   const {leg,boot,rest}=data,c=data.relief,scale=leg.scale.x;
   if(!contact){
-    c.lift=0;c.lastTime=null;commitKneeRelief(c,0);
+    c.lift=0;c.lastTime=null;if(!defer)commitKneeRelief(c,0);
     c.metrics={active:false,bootChanged:false,kneeShift:0,ankleError:0};return;
   }
   leg.updateWorldMatrix(true,false);
@@ -658,17 +698,210 @@ function refitKneeRelief(data,sample,contact){
   target=Math.min(target,bounds.cap);
   const dt=c.lastTime===null?Infinity:c.time-c.lastTime;
   const lift=clamp(advanceKneeRelief(c.lift,target,dt),0,bounds.cap);
-  c.lastTime=c.time;c.lift=lift;commitKneeRelief(c,lift);
+  c.lastTime=c.time;c.lift=lift;if(!defer)commitKneeRelief(c,lift);
   let afterWorst=Infinity,afterBelow=0;
   for(let i=0;i<c.probes.length;i++){const q=c.gaps[i]+c.probes[i].w*lift;afterWorst=Math.min(afterWorst,q);if(q<-.02)afterBelow++;}
   const [upperLength,lowerLength]=reliefLengths(c,scale,lift),
     ankleError=c.temp.copy(c.cuff).multiply(boot.scale).applyQuaternion(boot.quaternion).add(rest).distanceTo(c.ankle)*scale;
-  c.metrics={active:c.active,bootChanged:false,kneeShift:c.kneeWeight*lift,ankleError,lift,target,cap:bounds.cap,
+  c.metrics={active:lift>1e-7,bootChanged:false,kneeShift:c.kneeWeight*lift,ankleError,lift,target,cap:bounds.cap,
     upperLength,lowerLength,nominalUpper:c.l1,nominalLower:c.l2,lo:bounds.lo,hi:bounds.hi,jacobianMinimum:1+negativeGrad*lift,
     before:{leg:{worst,below,supported:support}},after:{leg:{worst:afterWorst,below:afterBelow,supported:support}}};
 }
 
-export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel=true,tailoredApparel=true,reactiveInertia=true,shellClearance=true}={}){
+// SM064 R3: paired heel/ankle-cuff material motion around the REAL original
+// sole cap support. Preserve both central cap faces and canonical foot pin,
+// move the actual leather cuff torus and calf exit together in world +Y.
+// No whole boot rotation, no changed physical contact or gameplay, no
+// imagined claim that every old shell intersection can be eliminated.
+const BOOT_HEEL_MAX=.068,BOOT_CUFF_MAX=.062,BOOT_JAC_MIN=.46,BOOT_JAC_MAX=2.15,BOOT_SLOPE_MAX=1.12;
+const BOOT_HEEL_RISE=.48,BOOT_HEEL_RELEASE=.37,BOOT_CUFF_RISE=.52,BOOT_CUFF_RELEASE=.40;
+function softLinearRamp(x){
+  const t=clamp(x,0,1),e=.08,d=1-e;
+  if(t<=0)return {w:0,d:0};if(t>=1)return {w:1,d:0};
+  if(t<e)return {w:t*t/(2*e*d),d:t/(e*d)};
+  if(t>1-e)return {w:1-(1-t)*(1-t)/(2*e*d),d:(1-t)/(e*d)};
+  return {w:(t-e*.5)/d,d:1/d};
+}
+export function bootCuffEnvelope(x,y){
+  // Existing actual central sole cap triangle min X=-.071327008; use the
+  // previously tested affine rear hinge strictly aft of every real protected
+  // cap vertex. Dark sole (Y<=.015) has identical top/bottom X displacement.
+  const edge=.0713271,length=.167-edge,rear=clamp((-x-edge)/length,0,1),
+    rx=rear<=0||rear>=1?0:-1/length;
+  const h=softLinearRamp((y-.017)/(.081-.017)),hy=h.d/(.081-.017),
+    a=softLinearRamp((x+.025)/(.118+.025)),ankle=1-a.w,ax=-a.d/(.118+.025);
+  // All original torus cuff vertices y>=.081, x<=-.02556: cuff=1, heel=0,
+  // every gradient zero. True rigid translation of the seam, not scaling.
+  return {wh:rear*(1-h.w),wc:h.w*ankle,
+    hx:rx*(1-h.w)||0,hy:-rear*hy||0,cx:h.w*ax||0,cy:hy*ankle||0};
+}
+export function advanceBootCuff(previous,target,dt,rise,release){
+  if(!Number.isFinite(dt)||dt<0||dt>.36)return target;
+  if(dt<=1e-7)return previous;
+  return previous+clamp(target-previous,-release*dt,rise*dt);
+}
+export function calfCuffEnvelope(t){
+  if(t<=.68)return {w:0,dw:0};if(t>=.94)return {w:1,dw:0};
+  const q=(t-.68)/(.94-.68);return {w:q*q*(3-2*q),dw:6*q*(1-q)/(.94-.68)};
+}
+function setupBootCuffRelief(data){
+  const {boot}=data,meshes=[],cells=new Map(),gradients=[],darkFaces=[],otherFaces=[],p=V(0,0,0),
+    a=V(0,0,0),b=V(0,0,0),d=V(0,0,0),e1=V(0,0,0),e2=V(0,0,0),n=V(0,0,0),bh=V(0,0,0),bc=V(0,0,0);
+  for(const mesh of boot.children)if(mesh.isMesh){
+    const g=mesh.geometry,pa=g.attributes.position,na=g.attributes.normal,P=pa.array.slice(),N=na.array.slice(),
+      WH=new Float32Array(pa.count),WC=new Float32Array(pa.count),HX=new Float32Array(pa.count),HY=new Float32Array(pa.count),
+      CX=new Float32Array(pa.count),CY=new Float32Array(pa.count),baseBox=g.boundingBox.clone(),baseSphere=g.boundingSphere.clone();
+    let affected=0;
+    for(let i=0;i<pa.count;i++){
+      p.fromArray(P,3*i);const q=bootCuffEnvelope(p.x,p.y);
+      WH[i]=q.wh;WC[i]=q.wc;HX[i]=q.hx;HY[i]=q.hy;CX[i]=q.cx;CY[i]=q.cy;
+      if(q.wh>0||q.wc>0)affected++;
+      if(q.wh+q.wc>.14){
+        const key=Math.floor(p.x/.027)+','+Math.floor(p.y/.023)+','+Math.floor(p.z/.023),old=cells.get(key);
+        if(!old||p.y<old.p.y)cells.set(key,{p:p.clone(),wh:q.wh,wc:q.wc});
+      }
+    }
+    if(affected===0)continue;
+    pa.setUsage(THREE.DynamicDrawUsage);na.setUsage(THREE.DynamicDrawUsage);
+    meshes.push({g,pa,na,P,N,WH,WC,HX,HY,CX,CY,baseBox,baseSphere});
+    // Exact triangle response under a rank-one positive-Y displacement,
+    // precomputed once. If old e1/e2 form normal n, new cross product is
+    // n + up x (e2*d1 - e1*d2), where scalar d_j are vertex lift differences.
+    // Avoid the earlier sliver sole triangles whose face normals jumped >70°.
+    const ix=g.index?.array,count=ix?.length??pa.count,faces=mesh.name.endsWith(' dark')?darkFaces:otherFaces;
+    for(let i=0;i+2<count;i+=3){
+      const j=ix?ix[i]:i,k=ix?ix[i+1]:i+1,l=ix?ix[i+2]:i+2;
+      a.fromArray(P,j*3);b.fromArray(P,k*3);d.fromArray(P,l*3);
+      e1.copy(b).sub(a);e2.copy(d).sub(a);n.copy(e1).cross(e2);const area=n.length();if(area<=1e-7)continue;
+      bh.copy(e2).multiplyScalar(WH[k]-WH[j]).addScaledVector(e1,-(WH[l]-WH[j])).multiplyScalar(1/area);
+      bc.copy(e2).multiplyScalar(WC[k]-WC[j]).addScaledVector(e1,-(WC[l]-WC[j])).multiplyScalar(1/area);
+      // Tiny bounded response faces cannot violate the strict guard; omit.
+      if(bh.length()*BOOT_HEEL_MAX+bc.length()*BOOT_CUFF_MAX<.23)continue;
+      n.multiplyScalar(1/area);faces.push(n.x,n.y,n.z,bh.x,bh.y,bh.z,bc.x,bc.y,bc.z);
+    }
+  }
+  for(let i=0;i<=24;i++)for(let j=0;j<=24;j++){
+    const q=bootCuffEnvelope(-.167+.322*i/24,-.023+.164*j/24);
+    gradients.push(q.hx,q.hy,q.cx,q.cy);
+  }
+  data.bootCuff={meshes,probes:[...cells.values()],gradients:new Float32Array(gradients),darkFaces:new Float32Array(darkFaces),otherFaces:new Float32Array(otherFaces),
+    world:V(0,0,0),up:V(0,0,0),temp:V(0,0,0),D:V(0,0,0),inverse:new THREE.Matrix4(),
+    gaps:new Float64Array(cells.size),time:0,lastTime:null,H:0,C:0,active:false,lastHx:0,lastHy:0,lastHz:0,lastCx:0,lastCy:0,lastCz:0,
+    metrics:{active:false,heelLift:0,cuffLift:0,maxRelief:0}};
+}
+function faceGuard(faces,up,H,C,dark){
+  if(H===0&&C===0)return {ok:true,low:1,high:1,cos:1};
+  let low=1,high=1,angle=1;
+  const minRatio=.29,maxRatio=2.38,minCos=dark?.77:.65;
+  for(let i=0;i<faces.length;i+=9){
+    const nx=faces[i],ny=faces[i+1],nz=faces[i+2],
+      x=H*faces[i+3]+C*faces[i+6],y=H*faces[i+4]+C*faces[i+7],z=H*faces[i+5]+C*faces[i+8],
+      a=nx+up.y*z-up.z*y,b=ny+up.z*x-up.x*z,d=nz+up.x*y-up.y*x,
+      ratio=Math.sqrt(a*a+b*b+d*d),cos=(a*nx+b*ny+d*nz)/Math.max(1e-8,ratio);
+    low=Math.min(low,ratio);high=Math.max(high,ratio);angle=Math.min(angle,cos);
+    if(ratio<minRatio||ratio>maxRatio||cos<minCos)return {ok:false,low,high,cos:angle};
+  }
+  return {ok:true,low,high,cos:angle};
+}
+function bootGradGuard(c,H,C){
+  if(H===0&&C===0)return {ok:true,lo:1,hi:1,slope:0};
+  let lo=1,hi=1,slope=0;const up=c.up,length=up.length();
+  for(let i=0;i<c.gradients.length;i+=4){
+    const gx=H*c.gradients[i]+C*c.gradients[i+2],gy=H*c.gradients[i+1]+C*c.gradients[i+3],
+      dot=(up.x*gx+up.y*gy)*1.015,jac=1+dot;
+    lo=Math.min(lo,jac);hi=Math.max(hi,jac);slope=Math.max(slope,length*Math.hypot(gx,gy)*1.015);
+    if(lo<BOOT_JAC_MIN||hi>BOOT_JAC_MAX||slope>BOOT_SLOPE_MAX)return {ok:false,lo,hi,slope};
+  }
+  return {ok:true,lo,hi,slope};
+}
+function findSafeHeel(c,H){
+  if(faceGuard(c.darkFaces,c.up,H,0,true).ok)return H;
+  let a=0,b=H;for(let i=0;i<8;i++){const m=(a+b)*.5;if(faceGuard(c.darkFaces,c.up,m,0,true).ok)a=m;else b=m;}
+  return a;
+}
+function guardCalfCuff(data,C){
+  const c=data.relief,scale=data.leg.scale.x,limit=C,up=c.up;
+  // Preserve the existing SM061 knee response and bound the adjacent calf
+  // correction around its actual current solved knee, not a different pose.
+  const k=c.knee.clone().addScaledVector(up,c.kneeWeight*c.lift),oldLower=k.distanceTo(c.ankle)*scale,oldRatio=oldLower/c.l2,
+    lo=Math.max(.60,oldRatio-.14),hi=Math.min(1.4,oldRatio+.13);
+  const ankle=c.temp;const ok=v=>{ankle.copy(c.ankle).addScaledVector(up,v);const ratio=ankle.distanceTo(k)*scale/c.l2;return ratio>=lo-1e-7&&ratio<=hi+1e-7;};
+  // Joint radius envelope and rank-one gradient guard at the shared calf.
+  for(let i=0;i<c.gradSteps.length;i++){
+    const base=1+up.dot(c.gradSteps[i])*c.lift,slope=up.dot(c.cuffGradSteps[i]);
+    if(slope<0)C=Math.min(C,Math.max(0,(base-.44)/-slope));
+    else if(slope>0)C=Math.min(C,Math.max(0,(2.15-base)/slope));
+  }
+  C=clamp(C,0,limit);
+  if(!ok(C)){let a=0,b=C;for(let i=0;i<8;i++){const m=(a+b)*.5;if(ok(m))a=m;else b=m;}C=a;}
+  return {cap:C,oldLower,lo,hi};
+}
+function commitBootCuff(c,H,C){
+  const enabled=H>1e-7||C>1e-7;if(!enabled&&!c.active)return;
+  const hx=c.up.x*H,hy=c.up.y*H,hz=c.up.z*H,cx=c.up.x*C,cy=c.up.y*C,cz=c.up.z*C;
+  if(c.active===enabled&&hx===c.lastHx&&hy===c.lastHy&&hz===c.lastHz&&cx===c.lastCx&&cy===c.lastCy&&cz===c.lastCz)return;
+  c.lastHx=hx;c.lastHy=hy;c.lastHz=hz;c.lastCx=cx;c.lastCy=cy;c.lastCz=cz;
+  const D=c.D.copy(c.up).multiplyScalar(Math.max(H,C));
+  for(const {g,pa,na,P,N,WH,WC,HX,HY,CX,CY,baseBox,baseSphere} of c.meshes){
+    const out=pa.array,norm=na.array;
+    if(enabled){
+      for(let i=0;i<WH.length;i++){
+        const j=3*i,wh=WH[i],wc=WC[i],gx=H*HX[i]+C*CX[i],gy=H*HY[i]+C*CY[i],nx=N[j],ny=N[j+1],nz=N[j+2];
+        out[j]=P[j]+hx*wh+cx*wc;out[j+1]=P[j+1]+hy*wh+cy*wc;out[j+2]=P[j+2]+hz*wh+cz*wc;
+        if(gx===0&&gy===0){norm[j]=nx;norm[j+1]=ny;norm[j+2]=nz;continue;}
+        const k=(c.up.x*nx+c.up.y*ny+c.up.z*nz)/Math.max(.40,1+c.up.x*gx+c.up.y*gy),a=nx-k*gx,b=ny-k*gy,d=nz,
+          inv=1/Math.max(1e-8,Math.sqrt(a*a+b*b+d*d));norm[j]=a*inv;norm[j+1]=b*inv;norm[j+2]=d*inv;
+      }
+      g.boundingBox.min.copy(baseBox.min).add(c.temp.set(Math.min(0,D.x),Math.min(0,D.y),Math.min(0,D.z)));
+      g.boundingBox.max.copy(baseBox.max).add(c.temp.set(Math.max(0,D.x),Math.max(0,D.y),Math.max(0,D.z)));
+      g.boundingBox.expandByScalar(.000002);g.boundingSphere.center.copy(baseSphere.center).addScaledVector(D,.5);g.boundingSphere.radius=baseSphere.radius+D.length()*.5+.000002;
+    }else{out.set(P);norm.set(N);g.boundingBox.copy(baseBox);g.boundingSphere.copy(baseSphere);}
+    pa.needsUpdate=na.needsUpdate=true;
+  }
+  c.active=enabled;
+}
+function refitBootCuffRelief(data,sample,contact){
+  const c=data.bootCuff,{boot}=data;
+  if(!contact){c.H=c.C=0;c.lastTime=null;commitBootCuff(c,0,0);c.metrics={active:false,heelLift:0,cuffLift:0,maxRelief:0};return 0;}
+  boot.updateWorldMatrix(true,false);c.inverse.copy(boot.matrixWorld).invert();const e=c.inverse.elements;c.up.set(e[4],e[5],e[6]);
+  let targetH=0,targetC=0,worst=Infinity,below=0,deep=0,support=0;
+  for(let i=0;i<c.probes.length;i++){
+    const q=c.probes[i];c.world.copy(q.p).applyMatrix4(boot.matrixWorld);const y=sample(c.world.x,c.world.z),gap=y===null?Infinity:c.world.y-y;c.gaps[i]=gap;
+    if(!Number.isFinite(gap))continue;
+    support++;worst=Math.min(worst,gap);below+=gap<-.02;deep+=gap<-.06;
+    if(gap<-.012){const need=(-gap+.003)/Math.max(.025,q.wh*q.wh+q.wc*q.wc);targetH=Math.max(targetH,need*q.wh);targetC=Math.max(targetC,need*q.wc);}
+  }
+  if(targetH===0&&targetC===0&&c.H===0&&c.C===0){
+    // Already safe, no expensive pose/face search or vertex upload.
+    c.lastTime=c.time;const leg=data.relief;
+    c.metrics={active:false,heelLift:0,cuffLift:0,maxRelief:0,targetH:0,targetC:0,
+      oldLower:leg.metrics.lowerLength,actualLower:leg.metrics.lowerLength,nominalLower:leg.l2,
+      gradient:{ok:true,lo:1,hi:1,slope:0},soleFaces:{ok:true,low:1,high:1,cos:1},upperFaces:{ok:true,low:1,high:1,cos:1},
+      before:{worst,below,deep,supported:support},after:{worst,below,deep,supported:support}};return 0;
+  }
+  const calf=guardCalfCuff(data,BOOT_CUFF_MAX),dt=c.lastTime===null?Infinity:c.time-c.lastTime;
+  targetH=Math.min(targetH,BOOT_HEEL_MAX);targetC=Math.min(targetC,calf.cap);
+  let H=clamp(advanceBootCuff(c.H,targetH,dt,BOOT_HEEL_RISE,BOOT_HEEL_RELEASE),0,BOOT_HEEL_MAX),
+    C=clamp(advanceBootCuff(c.C,targetC,dt,BOOT_CUFF_RISE,BOOT_CUFF_RELEASE),0,calf.cap);
+  H=findSafeHeel(c,H);
+  // The raised ankle cannot stretch way above its lifted heel, and the
+  // rear heel must not compress far into the fixed upper boot. Bound the
+  // differential while the true center sole cap remains stationary.
+  C=Math.min(C,H*.82+.036);H=Math.min(H,(C+.035)/.82);
+  const good=(h,v)=>bootGradGuard(c,h,v).ok&&faceGuard(c.otherFaces,c.up,h,v,false).ok;
+  if(!good(H,C)){let a=0,b=1;for(let i=0;i<8;i++){const m=(a+b)*.5;if(good(H*m,C*m))a=m;else b=m;}H*=a;C*=a;}
+  c.H=H;c.C=C;c.lastTime=c.time;commitBootCuff(c,H,C);
+  let afterWorst=Infinity,afterBelow=0,afterDeep=0;
+  for(let i=0;i<c.probes.length;i++){const q=c.probes[i],gap=c.gaps[i]+q.wh*H+q.wc*C;afterWorst=Math.min(afterWorst,gap);afterBelow+=gap<-.02;afterDeep+=gap<-.06;}
+  const leg=data.relief,K=leg.temp.copy(leg.knee).addScaledVector(leg.up,leg.kneeWeight*leg.lift),actualLower=leg.ankle.clone().addScaledVector(leg.up,C).distanceTo(K)*data.leg.scale.x;
+  c.metrics={active:c.active,heelLift:H,cuffLift:C,maxRelief:Math.max(H,C),targetH,targetC,calfCap:calf.cap,oldLower:calf.oldLower,actualLower,nominalLower:leg.l2,
+    calfLo:calf.lo,calfHi:calf.hi,gradient:bootGradGuard(c,H,C),soleFaces:faceGuard(c.darkFaces,c.up,H,0,true),upperFaces:faceGuard(c.otherFaces,c.up,H,C,false),
+    before:{worst,below,deep,supported:support},after:{worst:afterWorst,below:afterBelow,deep:afterDeep,supported:support}};
+  return C;
+}
+
+export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel=true,tailoredApparel=true,reactiveInertia=true,shellClearance=true,bootClearance=true}={}){
+  const solveBootShell=bootClearance&&shellClearance&&fineModel&&tailoredApparel&&motionRefined;
   const solveKneeShell=shellClearance&&fineModel&&tailoredApparel&&motionRefined;
   const fit=fineModel&&tailoredApparel,inertial=fit&&motionRefined&&reactiveInertia;
   const group=new THREE.Group();group.name='Original desert rider v3';
@@ -947,7 +1180,8 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
       part.geometry.translate(-sole.x,-sole.y,-sole.z);part.geometry.computeBoundingBox();part.geometry.computeBoundingSphere();
     }
     boot.position.copy(rest);
-    if(solveKneeShell)setupKneeRelief(data);
+    if(solveKneeShell)setupKneeRelief(data,solveBootShell);
+    if(solveBootShell)setupBootCuffRelief(data);
   }
   // Bend the forearm as a continuous sleeve rather than splitting into rigid
   // cylinders. Precompute one flexed shape (including normals) once; per-frame
@@ -1133,6 +1367,7 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
   }
   function update({bank=0,time=0,drifting=false,airborne=false,boosting=false,diving=false,speed=null,turnIntent=0,jumping=false,jumpProgress=0,jumpHeight=0,verticalSpeed=0,mountDepth=0}={}){
     if(solveKneeShell)for(const data of legs)data.relief.time=Number.isFinite(time)?time:0;
+    if(solveBootShell)for(const data of legs)data.bootCuff.time=Number.isFinite(time)?time:0;
     // Shoulder pivot and hook movement follow balance: far arm stretches, inside arm
     // retracts. Hook and hand share the same pivot so the grasp cannot separate.
     const lean=clamp(bank,-.78,.78),wind=boosting?.16:airborne?.11:.035;
@@ -1254,7 +1489,8 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
         boot.quaternion.copy(leg.quaternion).invert().multiply(orient);
       }
       leg.userData.contact=best?{surface:best.surface,target:best.target.toArray(),scale:best.scale}:null;
-      if(solveKneeShell)refitKneeRelief(data,sample,best);
+      if(solveKneeShell)refitKneeRelief(data,sample,best,solveBootShell);
+      if(solveBootShell){const C=refitBootCuffRelief(data,sample,best);commitKneeRelief(data.relief,data.relief.lift,C);}
     }
     group.updateWorldMatrix(true,true);
   }
@@ -1282,5 +1518,5 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     let triangles=0,meshes=0;group.traverse(o=>{if(o.isMesh){meshes++;triangles+=(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3;}});
     const box=new THREE.Box3().setFromObject(group);return {triangles,meshes,assetMapsLoaded,min:box.min.toArray(),max:box.max.toArray(),hookContacts:getContactMetrics(),footContacts:getFootMetrics()};
   }
-  return {group,update,anchorToWorm,dispose,getRiderMetrics,getInertiaMetrics:()=>({...inertiaMetrics,shoulder:inertiaMetrics.shoulder.slice(),elbow:inertiaMetrics.elbow.slice()}),getLegClearanceMetrics:()=>legs.map(d=>({side:d.side,...(d.relief?.metrics??{active:false,bootChanged:false,kneeShift:0,ankleError:0})}))};
+  return {group,update,anchorToWorm,dispose,getRiderMetrics,getInertiaMetrics:()=>({...inertiaMetrics,shoulder:inertiaMetrics.shoulder.slice(),elbow:inertiaMetrics.elbow.slice()}),getLegClearanceMetrics:()=>legs.map(d=>({side:d.side,...(d.relief?.metrics??{active:false,bootChanged:false,kneeShift:0,ankleError:0})})),getBootClearanceMetrics:()=>legs.map(d=>({side:d.side,...(d.bootCuff?.metrics??{active:false,heelLift:0,cuffLift:0,maxRelief:0})}))};
 }
