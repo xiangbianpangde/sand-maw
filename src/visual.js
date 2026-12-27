@@ -9,7 +9,8 @@ import {createDesertV3} from './desert-v3.js';
 import {CINEMA_SUN,CINEMA_FOG,createCinematicLighting,centerSunShadow} from './cinematic-lighting.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {billboardBounds,selectVisibleLabels} from './label-layout.js';
-import {cinematicChaseProfile} from './camera-framing.js';
+import {GAME_CONFIG} from './gameplay.js';
+import {cinematicChaseProfile,chaseHeadClearance,chaseHeadVerticalDip} from './camera-framing.js';
 import {createOuterErgGeometry,createOuterErgMaterial} from './outer-erg.js';
 
 const TAU = Math.PI * 2;
@@ -56,7 +57,7 @@ function headGeometry(lite=false){
   ].map(([x,y])=>new THREE.Vector2(x,y)),lite?10:20);g.rotateZ(-Math.PI/2);return g;
 }
 
-export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true,outerErgBackdrop=true}={}) {
+export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true,outerErgBackdrop=true,enemyHeadCameraAvoidance=true}={}) {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!MOBILE,alpha:false,powerPreference:'high-performance'});
   let quality=MOBILE?'medium':'high',cinematicScale=1;
   const profiler=profile?createFrameProfiler(renderer.getContext()):null;
@@ -892,7 +893,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     for(const attr of Object.values(dustGeo.attributes))attr.needsUpdate=true;
   }
 
-  let heading=0,cameraReady=false,cameraRange=1.0, elapsed=0, shake=0,viewMode='cinematic';
+  let heading=0,cameraReady=false,cameraRange=1.0, elapsed=0, shake=0,viewMode='cinematic',headCameraOffset=0;
   const camAnchor=new THREE.Vector3(),camLook=new THREE.Vector3(),idealCam=new THREE.Vector3(),idealLook=new THREE.Vector3();
   let width=0,height=0,lastP={x:1e6,z:1e6},lastShakeEvents=null;
   function resize(){
@@ -905,7 +906,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     camera.fov=viewMode==='high'?(w/h<.95?61:55):(w/h<.95?64:58); camera.updateProjectionMatrix();
     dustMat.uniforms.uPixelHeight.value=h*renderer.getPixelRatio()*.85;
   }
-  function updateCamera(player,dt,events){
+  function updateCamera(player,dt,events,worms){
     if(!player)return;
     if(!cameraReady){
       heading=player.angle||0;camAnchor.set(player.x,0,player.z);cameraRange=clamp(player.size||1,1,4.5);cameraReady=true;
@@ -948,6 +949,20 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
       // Only yaw retains damped inertia; the image never drifts meters behind the worm.
       camera.position.copy(idealCam);camLook.copy(idealLook);
     }else{camera.position.lerp(idealCam,damp(dt,8.5));camLook.lerp(idealLook,damp(dt,8.5));}
+    if(enemyHeadCameraAvoidance&&quality==='high'&&viewMode==='cinematic'&&!portrait&&diveCam<.55){
+      const heads=[];
+      const verticalVelocity=w=>w.jumpTime>0?(w.terrainSlope||0)*(w.speed||0)+Math.cos(Math.PI*(w.jumpProgress||0))*Math.PI*(2.2+.75*(w.size||1))/GAME_CONFIG.jumpDuration:w.coastHeight>.01?(w.verticalSpeed||0):(w.terrainSlope||0)*(w.speed||0);
+      for(const worm of rider.visible&&diveCam<.22?(worms||[]):[]){
+        if(worm.id===player.id||worm.alive===false||!worm.airborne||!(worm.attackTime>0))continue;
+        const visibleHead=wormVisuals.get(worm.id)?.head;
+        if(!visibleHead?.visible)continue;
+        heads.push({x:visibleHead.position.x,y:visibleHead.position.y,z:visibleHead.position.z,r:1.30*Math.max(.36,worm.size||1),vx:(worm.vx||0)-(player.vx||0),vy:verticalVelocity(worm)-verticalVelocity(player),vz:(worm.vz||0)-(player.vz||0)});
+      }
+      headCameraOffset=chaseHeadClearance(camera.position,{x:rx,y:rideY+.95,z:rz},heading,heads,headCameraOffset,dt);
+      const fade=1-clamp((diveCam-.22)/.33,0,1);
+      camera.position.x-=fz*headCameraOffset*fade;camera.position.z+=fx*headCameraOffset*fade;
+      camera.position.y-=chaseHeadVerticalDip(headCameraOffset*fade);
+    }else headCameraOffset=0;
     camera.position.y=Math.max(camera.position.y,sandHeight(camera.position.x,camera.position.z)+1.22);
     if(shake>0.003){camera.position.y+=Math.sin(elapsed*57)*shake;camera.position.x+=Math.cos(elapsed*41)*shake*.35;}
     camera.lookAt(camLook);camera.rotateZ(viewMode==='high'?0:clamp(-(player.driftAngle||0)*.15,-.15,.15));sky.position.copy(camera.position);
@@ -989,7 +1004,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     let trailSamples=0;for(let i=0;i<traceCount;i++)if(traceB[i]>-1000)trailSamples++;
     return {viewMode,quality,...(profiler?{profile:profiler.metrics()}:{}),labelLayout,riderScreen,riderDiveDepth,riderVisible:rider.visible,riderY:rider.position.y,riderSurfaceY,cameraGroundClearance:camera.position.y-sandHeight(camera.position.x,camera.position.z),diveWakeSamples,trailSamples,desertV3:desertV3?.metrics?.()??null,cinematicLighting:quality==='high'?cinematicLighting.metrics():null,riderDetail:riderV3?.getRiderMetrics?.()??null,wormDetail:wormsV3.get('player')?.metrics?.()??null,wormCount:wormsV3.size,cameraPose:{position:camera.position.toArray(),fov:camera.fov,heading},tubeCount:[...wormVisuals.values()].filter(v=>v.tube?.mesh.visible).length};
   }
-  function setViewMode(mode){const next=mode==='high'?'high':'cinematic';if(next===viewMode)return viewMode;viewMode=next;cameraReady=false;camera.position.set(0,0,0);camLook.set(0,0,0);width=height=0;resize();return viewMode;}
+  function setViewMode(mode){const next=mode==='high'?'high':'cinematic';if(next===viewMode)return viewMode;viewMode=next;headCameraOffset=0;cameraReady=false;camera.position.set(0,0,0);camLook.set(0,0,0);width=height=0;resize();return viewMode;}
   function setQuality(q){
     const next=q==='ultra'?'ultra':q==='low'?'low':q==='high'?'high':'medium';if(next===quality)return;
     cinematicScale=1;
@@ -1045,7 +1060,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     drawFood(state.food,elapsed,player);
     updateTraces(state,elapsed);
     if(quality!=='high')updateDust(state,dt);
-    updateCamera(player,dt,state.events);
+    updateCamera(player,dt,state.events,state.worms);
     layoutWormLabels();
     timing?.mark('world');
     if(quality==='high'){
@@ -1068,7 +1083,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
   }
   function reset(){
     profiler?.reset();
-    rider.visible=false;riderBank=0;riderDiveDepth=0;riderSurfaceY=0;riderLocated=false;clearV3Worms();clearV3Desert();clearTraces();cameraReady=false;heading=0;cameraRange=1;camera.position.set(0,0,0);camLook.set(0,0,0);camAnchor.set(0,0,0);shake=0;elapsed=0;lastEventsRef=null;lastShakeEvents=null;
+    rider.visible=false;riderBank=0;riderDiveDepth=0;riderSurfaceY=0;riderLocated=false;clearV3Worms();clearV3Desert();clearTraces();cameraReady=false;heading=0;cameraRange=1;camera.position.set(0,0,0);camLook.set(0,0,0);camAnchor.set(0,0,0);shake=0;headCameraOffset=0;elapsed=0;lastEventsRef=null;lastShakeEvents=null;
     lastP={x:1e6,z:1e6};dustIndex=0;emissionRemainder=0;wakeMesh.visible=false;diveWakeSamples=0;
     for(const p of particles)p.life=0;
     dustGeo.setDrawRange(0,0);
