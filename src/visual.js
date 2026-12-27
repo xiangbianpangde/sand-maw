@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {cinematicPixelRatio} from './render-budget.js';
+import {createFrameProfiler} from './frame-profiler.js';
 import {createRiderV3} from './rider-v3.js';
 import {installRiderReadability} from './rider-readability.js';
 import {createWormV3} from './worm-v3.js';
@@ -52,9 +53,10 @@ function headGeometry(lite=false){
   ].map(([x,y])=>new THREE.Vector2(x,y)),lite?10:20);g.rotateZ(-Math.PI/2);return g;
 }
 
-export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false}={}) {
+export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false}={}) {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!MOBILE,alpha:false,powerPreference:'high-performance'});
   let quality=MOBILE?'medium':'high',cinematicScale=1;
+  const profiler=profile?createFrameProfiler(renderer.getContext()):null;
   renderer.outputColorSpace=THREE.SRGBColorSpace;
   renderer.toneMapping=THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure=.98;
@@ -961,12 +963,13 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false}={}) {
       riderScreen={head,feet,height:Math.abs(feet.y-head.y),left:project(.18,.67,-.51),right:project(.18,.67,.51)};
     }
     let trailSamples=0;for(let i=0;i<traceCount;i++)if(traceB[i]>-1000)trailSamples++;
-    return {viewMode,quality,labelLayout,riderScreen,riderDiveDepth,riderVisible:rider.visible,riderY:rider.position.y,riderSurfaceY,cameraGroundClearance:camera.position.y-sandHeight(camera.position.x,camera.position.z),diveWakeSamples,trailSamples,desertV3:desertV3?.metrics?.()??null,cinematicLighting:quality==='high'?cinematicLighting.metrics():null,riderDetail:riderV3?.getRiderMetrics?.()??null,wormDetail:wormsV3.get('player')?.metrics?.()??null,wormCount:wormsV3.size,cameraPose:{position:camera.position.toArray(),fov:camera.fov,heading},tubeCount:[...wormVisuals.values()].filter(v=>v.tube?.mesh.visible).length};
+    return {viewMode,quality,...(profiler?{profile:profiler.metrics()}:{}),labelLayout,riderScreen,riderDiveDepth,riderVisible:rider.visible,riderY:rider.position.y,riderSurfaceY,cameraGroundClearance:camera.position.y-sandHeight(camera.position.x,camera.position.z),diveWakeSamples,trailSamples,desertV3:desertV3?.metrics?.()??null,cinematicLighting:quality==='high'?cinematicLighting.metrics():null,riderDetail:riderV3?.getRiderMetrics?.()??null,wormDetail:wormsV3.get('player')?.metrics?.()??null,wormCount:wormsV3.size,cameraPose:{position:camera.position.toArray(),fov:camera.fov,heading},tubeCount:[...wormVisuals.values()].filter(v=>v.tube?.mesh.visible).length};
   }
   function setViewMode(mode){const next=mode==='high'?'high':'cinematic';if(next===viewMode)return viewMode;viewMode=next;cameraReady=false;camera.position.set(0,0,0);camLook.set(0,0,0);width=height=0;resize();return viewMode;}
   function setQuality(q){
     const next=q==='ultra'?'ultra':q==='low'?'low':q==='high'?'high':'medium';if(next===quality)return;
     cinematicScale=1;
+    profiler?.reset();
     const swapUltra=((quality==='ultra'||quality==='low')?quality:'fine')!==((next==='ultra'||next==='low')?next:'fine');quality=next;terrainWorld=0;updateRiderTier();
     if(swapUltra)clearWormVisuals();
     if(quality!=='high'){clearV3Worms();clearV3Desert();}
@@ -983,11 +986,13 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false}={}) {
   }
   function render(state,dt=1/60,drawFrame=true){
     if(!state)return;
+    const timing=drawFrame?profiler:null;timing?.begin();
     if(dt>1)dt/=1000;dt=clamp(dt,.001,.25);
     elapsed+=dt;
     if(!terrain||terrainWorld!==(state.worldSize||192))setupTerrain(state.worldSize||192);
     resize();
     const player=state.player;
+    timing?.mark('setup');
     const aliveIds=new Set();
     for(const w of state.worms||[]){
       const id=w.id;aliveIds.add(id);
@@ -1011,28 +1016,33 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false}={}) {
       }
     }
     for(const [id,v] of wormsV3){if(!aliveIds.has(id)){scene.remove(v.group);v.dispose?.();wormsV3.delete(id);}}
+    timing?.mark('worms');
     updateDiveWake(player);
     drawFood(state.food,elapsed,player);
     updateTraces(state,elapsed);
     if(quality!=='high')updateDust(state,dt);
     updateCamera(player,dt,state.events);
     layoutWormLabels();
+    timing?.mark('world');
     if(quality==='high'){
       if(!desertV3){desertV3=createDesertV3({scene,worldSize:state.worldSize||192,terrainHeight:sandHeight});if(!desertV3.group.parent)scene.add(desertV3.group);}
       terrain.visible=false;traceMesh.visible=false;dust.visible=false;
       desertV3.update(state,camera,dt);
+      timing?.mark('desert');
       cinematicLighting.prepare(state.worldSize||192);
       // Standard PBR material hooks are attached once per material, including
       // future spawned worms. Sky, particles and UI remain unaffected.
       cinematicLighting.attach(scene);
     }else{terrain.visible=true;traceMesh.visible=true;}
-    if(drawFrame)renderer.render(scene,camera);
+    if(timing){timing.mark('lighting');timing.draw(()=>renderer.render(scene,camera));timing.end();}
+    else if(drawFrame)renderer.render(scene,camera);
   }
   function clearWormVisuals(){
     for(const [id,a] of wormVisuals){scene.remove(a.head,a.segs,a.track,a.marker,a.label);a.labelMat.dispose();a.labelTex.dispose();if(a.tube){scene.remove(a.tube.mesh);a.tube.g.dispose();a.tube.material.dispose();}a.segs.dispose();a.teeth.dispose();a.mat.dispose();a.rimMat.dispose();a.trackG.dispose();a.trackM.dispose();a.markerMat.dispose();}
     wormVisuals.clear();priorLabels.clear();
   }
   function reset(){
+    profiler?.reset();
     rider.visible=false;riderBank=0;riderDiveDepth=0;riderSurfaceY=0;riderLocated=false;clearV3Worms();clearV3Desert();clearTraces();cameraReady=false;heading=0;cameraRange=1;camera.position.set(0,0,0);camLook.set(0,0,0);camAnchor.set(0,0,0);shake=0;elapsed=0;lastEventsRef=null;lastShakeEvents=null;
     lastP={x:1e6,z:1e6};dustIndex=0;emissionRemainder=0;wakeMesh.visible=false;diveWakeSamples=0;
     for(const p of particles)p.life=0;

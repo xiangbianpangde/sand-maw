@@ -165,8 +165,15 @@ export function createWormV3(w,options={}){
  // Angular harmonics are static. Hoist weathering's two directional terms
  // out of the hot per-vertex loop using sin(a+b), so all live enemies remain
  // at the same topology and no extra trigonometric calls occur per vertex.
- const angular2=Array.from({length:sides},(_,j)=>[Math.sin(j/sides*TAU*2),Math.cos(j/sides*TAU*2)]);
- const angular3=Array.from({length:sides},(_,j)=>[Math.sin(j/sides*TAU*3),Math.cos(j/sides*TAU*3)]);
+ const harmonics=new Map([2,3,4,7,8,9,11,13].map(h=>[h,Array.from({length:sides},(_,j)=>[Math.sin((j/sides*TAU)*h),Math.cos((j/sides*TAU)*h)])]));
+ const [angular2,angular3,angular4,angular7,angular8,angular9,angular11,angular13]=[2,3,4,7,8,9,11,13].map(h=>harmonics.get(h));
+ // sin(phi*k+shift) / cos(phi*k+shift): exact angle-addition, retaining
+ // every sculpted fold and the same full-resolution ring topology.
+ const shift=a=>[Math.sin(a),Math.cos(a)];
+ const shiftedSin=(a,b)=>a[0]*b[1]+a[1]*b[0];
+ const shiftedCos=(a,b)=>a[1]*b[1]-a[0]*b[0];
+ const pow7=a=>{const a2=a*a,a4=a2*a2;return a4*a2*a;};
+ const pow11=a=>{const a2=a*a,a4=a2*a2,a8=a4*a4;return a8*a2*a;};
  const cx=new Float32Array(max),cy=new Float32Array(max),cz=new Float32Array(max),ss=new Float32Array(max),depths=new Float32Array(max);
  let disposed=false, distant=false;
  function update(w,groundHeight,dt=0,headDistance=0){
@@ -216,29 +223,34 @@ export function createWormV3(w,options={}){
     const ribAge=.5+.5*Math.sin(s*2.29+.73*Math.sin(s*.77));
     const weatherA=s*.85+pigment*2.4,weatherB=-s*.47;
     const sa=Math.sin(weatherA),ca=Math.cos(weatherA),sb=Math.sin(weatherB),cb=Math.cos(weatherB);
+    // These shifts depend on arc length only, not the angular vertex. Hoist
+    // every separable trig term from O(rings*sides) to O(rings).
+    const sh3=shift(s*.88),sh7=shift(-s*.44),sh11=shift(s*1.8),sh3inner=shift(s*.93),
+      sh9=shift(s*.91+.7*Math.sin(s*2.2)),sh4=shift(s*.63),sh8=shift(-s*1.3),
+      sh3mantle=shift(s*.29),sh13=shift(s*2.1),sh2shade=shift(s*.71);
+    const neck=clamp(s/.55,0,1),baseRadius=r*Math.max(.055,tail),ribScale=(.13+.06*ribAge);
     for(let j=0;j<=sides;j++){
-      const j0=j%sides,phi=j0/sides*TAU,cr=cos[j0],sr=sin[j0];
-      const corr=phase+.27*Math.sin(phi*3+s*.88)+.13*Math.sin(phi*7-s*.44)+.055*Math.sin(phi*11+s*1.8);
+      const j0=j===sides?0:j,cr=cos[j0],sr=sin[j0],a2=angular2[j0],a3=angular3[j0];
+      const corr=phase+.27*shiftedSin(a3,sh3)+.13*shiftedSin(angular7[j0],sh7)+.055*shiftedSin(angular11[j0],sh11);
       // Broad raised shoulder, asymmetric lips, compressed double folds.
       // Lower amplitudes yield more believable flesh and consistent rider contact.
       const shoulder=foldProfile(corr);
-      const groove=Math.pow(.5+.5*Math.cos(corr-.14),11);
-      const innerFold=Math.pow(.5+.5*Math.cos(corr*2-1.15+.25*Math.sin(phi*3+s*.93)),11);
-      const flute=Math.pow(.5+.5*Math.sin(phi*9+s*.91+.7*Math.sin(s*2.2)),7);
-      const mantle=.022*Math.cos(phi*4+s*.63)+.011*Math.sin(phi*8-s*1.3)+.013*Math.sin(phi*3+s*.29);
-      const irregular=mantle+muscle+(.007*Math.sin(phi*13+s*2.1));
+      const groove=pow11(.5+.5*Math.cos(corr-.14));
+      const innerFold=pow11(.5+.5*Math.cos(corr*2-1.15+.25*shiftedSin(a3,sh3inner)));
+      const flute=pow7(.5+.5*shiftedSin(angular9[j0],sh9));
+      const mantle=.022*shiftedCos(angular4[j0],sh4)+.011*shiftedSin(angular8[j0],sh8)+.013*shiftedSin(a3,sh3mantle);
+      const irregular=mantle+muscle+.007*shiftedSin(angular13[j0],sh13);
       const flankWear=bloom*(1-cr*cr)*(.012*(ribAge-.5)*shoulder-.014*(pigment-.5)*groove);
       const ring=.932+.058*shoulder-.067*groove-.021*innerFold-.014*flute+irregular+flankWear;
-      const neck=clamp(s/.55,0,1),radius=r*Math.max(.055,tail)*(1+(ring-1)*neck);
+      const radius=baseRadius*(1+(ring-1)*neck);
       const u=cr*radius*upScale,v=sr*radius*breadth,jj=(i*stride+j),o=jj*3;
       pos[o]=cx[i]-dz*v-dx*tilt*u;pos[o+1]=cy[i]+u;pos[o+2]=cz[i]+dx*v-dz*tilt*u;
       minX=Math.min(minX,pos[o]);minY=Math.min(minY,pos[o+1]);minZ=Math.min(minZ,pos[o+2]);maxX=Math.max(maxX,pos[o]);maxY=Math.max(maxY,pos[o+1]);maxZ=Math.max(maxZ,pos[o+2]);
       uv[jj*2]=corr/(TAU*3);uv[jj*2+1]=j/sides;
-      const a3=angular3[j0],a2=angular2[j0];
       const deposit=(.5+.5*(a3[0]*ca+a3[1]*sa))*(.5+.5*(a2[0]*cb+a2[1]*sb));
       const weather=deposit*(.30+.70*shoulder)*(.40+.60*Math.max(0,cr));
       const back=.92+.10*cr;
-      const shade=back*(.92+.06*shoulder-(.13+.06*ribAge)*groove-.066*innerFold-.036*flute)+.034*Math.sin(s*.71+phi*2)+(pigment-.5)*.18+(ribAge-.5)*.10+.11*weather;
+      const shade=back*(.92+.06*shoulder-ribScale*groove-.066*innerFold-.036*flute)+.034*shiftedSin(a2,sh2shade)+(pigment-.5)*.18+(ribAge-.5)*.10+.11*weather;
       // Broken mineral staining, sun-worn ochre shoulders and cooler folds.
       // Large-scale color follows the worm's intrinsic arc length (no texture
       // swimming as it moves), so the repeating atlas never repeats the age.
