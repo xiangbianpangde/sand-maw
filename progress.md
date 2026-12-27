@@ -329,3 +329,19 @@
 - 独立实际原画HIGH WebGL2/SwiftShader 960×600原生，受控实际4秒路线后冻结沉积、推进游戏时间检查相机：t32/t34旧沟G255及wake A199两版一致；t41 G139/A139；t49.2早期沟G0而wake18；t54 RGB/A全0。暂停同时间对应字节完全一致，所有绘制数/三角数匹配。受控实际交叉路径弱重踩保持强沟、t33中心[0,255,0,196]、t41[0,143,0,196]、t49.2强重踩[0,255,0,196]，未重踩旧stem全消、reset全部清空。8组成对实际原画16帧无JS/着色器错误，观察柔和剖面且路径仍清楚，未见新tile边缘；非连续自然比赛录像。
 - 独立实际同seed14261226同游戏/镜头，HIGH七组原画（960×600 tracked/drift/opposite/high/deep/emerge、390×844 drift竖屏），资产就绪及V8.2预热就绪，绘制/三角完全一致、0错误。深潜4.927902骑手隐藏，2活跃压力纹/210 wake、FULL64，两版camera clearance3.748；浮出深度0骑手恢复、spray9/wake233、50static/14trace，camera clearance2.696，未见新增遮挡。独立审美早期SM035较原版+10（54→64，序数观察不是相似百分比），SM036仅+3.5拒绝。
 - 精确私有生产实际软件WebGL2可信输入A/D转向1.528/1.918rad、松键稳定差0/0、主动指针恢复1.528/1.484rad；C高位/电影视角切换、S潜沙4.324→0、骑手隐藏/恢复，playing fatal=null、toast空。SFX双控件/storage关→开→关，显式Ultra未污染medium保存设置，390×844实际竖屏9控件均屏内且无溢出、document scrollWidth390。所有实际页面0 JS错误，未测试真实触屏或新硬件GPU时间。发布和视频验收前不勾选当前任务。
+
+## SM-039 — PASS（V8.3沙沟独立公开与验收视频送达）
+- 精确公开GitHub main 869c01664b37193ea625eaa4e84c245e2bdc67b4，Site17。于北京时间2026-12-27 19:39:55 独立审查通过的11.5秒实际原生验收MP4交付用户。保留 V8.2 回滚，SM036不混入，#3仍开放。
+
+## SM-037/041 — 私有早期候选
+- 以已验证公开V8.3源码匹配文件为基线，SM037作者补丁SHA256 2250d69be2c25b5e4ebcd0f3b420dba19246bef6fdfdaa4e8c80eb8957e5bc2d 直接重放；仅src/rider-v3.js及test/rider-harness.test.mjs。独立97/97 JS、11/11controller、生产构建 index-DgJ3i6qJ.js SHA256 a9d1b9987a322f7ec043183aca765f907153f0af5d67192971aac3574a7eb10f，CSS不变。本段为已拒绝SM037早期技术门禁记录，不是V8.4发布。
+
+- SM037 独立原画 NO-GO（56.5→54.5，序数评分非相似率）：锁定HIGH SwiftShader 960×600，seed14261226相同游戏、相机和已加载贴图，tracked/drift/emerge分别99.3675%/99.1925%/99.3247% RGB像素完全相同，深潜576000/576000像素完全相同；相应draw/tri、手钩与脚部接触相同、零错误。独立美术反馈新肩部太矩形、束带过节段化，未达到≥5原画序数改善门槛。仅保留私有证据，不进入公开版本、不误报提高。下一候选SM038单独验证。
+
+## SM-038 — V8.4 沙虫原画独立候选（发布/验收视频待确认）
+- 精确公开 V8.3 main 869c01664b37193ea625eaa4e84c245e2bdc67b4 / tree 5bd0e5bdd27213ad737463248e0ee57334344ba8。仅4源码/测试文件：src/worm-v3.js、test/worm-anatomy-r3.test.mjs、test/worm-leather-r3.test.mjs、test/worm-sculpted.test.mjs。最终优化补丁SHA256 734e9d2c2ade9888bb852f789b1611c582902a3c53642fb8fe6a84a73b1d0009；虫源码SHA256 60e77868c9a228194002333035c684e8501ab9b39242698e6f03615a072001dd。没有SM037骑手、SM040新衣袍、地形/物理/依赖或新外部素材混入。原版鞍区 81,928 顶点保持，实际95,256潜沙采样顶点全部低于实际地表。
+- 原创虫体环节宽窄/间距不对称、柔和压缩褶皱和非均匀暖干皮肤。优化仅减少重复材料采样/热点计算；最终整合相对于未优化艺术候选19虫×8姿态，10,838,784活跃Float32组件、7,144,656重复索引、477,103低画质/legacy组件和三张fallback像素SHA全部精确，draw range/bounds一致。三轮CPU中位21.19→17.79、20.82→18.26、23.75→20.91ms，p95 35.60→25.65、41.05→27.28、37.15→38.27ms（第3轮+3.0%，GC重叠次数9→9、6→11、9→9，仍有尾部波动）。独立进程atlas生成W1 794ms、raw 1098ms、优化805ms。不是GPU、实时帧率或整体启动结论。
+- 在精确V8.3 W-only构建源100/100 JS、11/11 controller，Vite index-B21st1M3.js SHA256 0cc18093b5372ece8c69f757726d9c0ca06d36bbfe583b5e4db12253af43c34d，CSS style-CR_84Fpl.css保持 SHA256 a8f6d7dbc448dbec569e7eda5944babf38023d1d375907287a2b8ada0c994aca。独立实际配对夹全src文件与生产源相同；无重复执行同一套测试。
+- 独立实际WebGL2/SwiftShader锁定HIGH native960×600 DPR1 seed14261226，tracked/drift/opposite/emerge/deep/high和shell诊断七对0 JS/着色器错误、每对真实game/camera/opponents、draw/tri/points/lines、钩/脚接触与可见状态相同。tracked/drift/opposite/emerge全场逐像素相同77.48/70.09/82.37/81.72%，变化来自虫体；deep 99.9118%相同（508像素远处虫体改变），两侧潜深4.927902、骑手不可见、完整地形压力保护且camera clearance相同。原画客观游戏状态相等不表示主观参考相似率。
+- 独立审美锁定序数58→66.5/100（+8.5，向量3.5/3/3.5/3.5/3），close drift敌虫不均匀压缩环节打破机械重复、high远景自然收束与宽褶皱清晰；主虫暖柔皮肤保留鞍区。尚有粗糙/岩石化问题，非3A证明。拒绝SM037（56.5→54.5），另行SM040整体衣袍。
+- 精确生产实际可信输入A/D转向1.537/1.996rad、松键稳定差0/0、指针恢复2.055/1.523rad；C high↔cinematic；S 4.324深潜→0浮出，骑手隐藏/恢复、fatal=null、toast空。SFX双控/storage 0→1→0，显式Ultra未污染medium保存设置；390×844竖屏九控件屏内、scrollWidth390，无错误。未测试真实物理触摸或新硬件GPU帧率。#3保持开放。V8.3回滚保留，SM041待GitHub/Site公开核验与原生视频交付后才标记完成。

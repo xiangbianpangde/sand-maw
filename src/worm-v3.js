@@ -13,26 +13,40 @@ function hash(x,y,seed=0){
  let n=Math.imul(x+seed*97,374761393)+Math.imul(y-seed*17,668265263);
  n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295;
 }
-function noise(u,v,nx,ny,seed){
- const x=u*nx,y=v*ny,ix=Math.floor(x),iy=Math.floor(y),fx=x-ix,fy=y-iy;
- const a=fx*fx*(3-2*fx),b=fy*fy*(3-2*fy);
- const get=(i,j)=>hash((i%nx+nx)%nx,(j%ny+ny)%ny,seed);
- const q=get(ix,iy)*(1-a)+get(ix+1,iy)*a,r=get(ix,iy+1)*(1-a)+get(ix+1,iy+1)*a;
- return q*(1-b)+r*b;
+// Atlas bake-only periodic hash lattices. Each entry is the exact value
+// formerly calculated repeatedly for every texel. These samplers live only
+// during the one-time atlas bake; neither geometry nor shader work changes.
+function makeNoise(nx,ny,seed){
+ const stride=nx+1,values=new Float64Array(stride*(ny+1));
+ for(let y=0;y<=ny;y++)for(let x=0;x<=nx;x++)values[y*stride+x]=hash(x%nx,y%ny,seed);
+ return (u,v)=>{
+  const x=u*nx,y=v*ny,ix=Math.floor(x),iy=Math.floor(y),fx=x-ix,fy=y-iy;
+  const a=fx*fx*(3-2*fx),b=fy*fy*(3-2*fy);
+  const k=((iy%ny+ny)%ny)*stride+(ix%nx+nx)%nx;
+  const q=values[k]*(1-a)+values[k+1]*a,r=values[k+stride]*(1-a)+values[k+stride+1]*a;
+  return q*(1-b)+r*b;
+ };
 }
-// Warped elongated cellular creases. Nearest two jittered sites define
-// interrupted irregular cell boundaries rather than a repetitive grid.
-function creaseField(u,v,nx,ny,seed){
- const x=u*nx,y=v*ny,ix=Math.floor(x),iy=Math.floor(y);
- let first=10,second=10,site=0;
- for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
-   const gx=ix+i,gy=iy+j,wx=(gx%nx+nx)%nx,wy=(gy%ny+ny)%ny;
-   const dx=gx+.14+.72*hash(wx,wy,seed)-x,dy=gy+.14+.72*hash(wx,wy,seed+11)-y;
-   const d=dx*dx+dy*dy;
-   if(d<first){second=first;first=d;site=hash(wx,wy,seed+21);}else if(d<second)second=d;
+// One-cell periodic padding means only a pair of modular reductions per
+// texel; the nine original nearest sites then use adjacent exact hashes.
+function makeCreaseField(nx,ny,seed,trackSite=true){
+ const stride=nx+2,n=stride*(ny+2),hx=new Float64Array(n),hy=new Float64Array(n),tag=trackSite?new Float64Array(n):null;
+ for(let y=-1;y<=ny;y++)for(let x=-1;x<=nx;x++){
+  const wx=(x%nx+nx)%nx,wy=(y%ny+ny)%ny,k=(y+1)*stride+x+1;
+  hx[k]=hash(wx,wy,seed);hy[k]=hash(wx,wy,seed+11);if(tag)tag[k]=hash(wx,wy,seed+21);
  }
- const gap=Math.sqrt(second)-Math.sqrt(first);
- return {edge:Math.pow(Math.max(0,1-gap/.20),2),site};
+ return (u,v)=>{
+  const x=u*nx,y=v*ny,ix=Math.floor(x),iy=Math.floor(y),center=((iy%ny+ny)%ny+1)*stride+(ix%nx+nx)%nx+1;
+  let first=10,second=10,site=0;
+  for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
+   const gx=ix+i,gy=iy+j,k=center+j*stride+i;
+   const dx=gx+.14+.72*hx[k]-x,dy=gy+.14+.72*hy[k]-y;
+   const d=dx*dx+dy*dy;
+   if(d<first){second=first;first=d;if(tag)site=tag[k];}else if(d<second)second=d;
+  }
+  const gap=Math.sqrt(second)-Math.sqrt(first);
+  return {edge:Math.pow(Math.max(0,1-gap/.20),2),site};
+ };
 }
 // A shallow, compressed skin ridge with a steeper lip. Unlike a sine wave,
  // this leaves an extended broad, load-bearing plateau between folds.
@@ -51,45 +65,80 @@ function foldProfile(p){
 // relief, not uniformly spaced thin stripes. Every layer is original and
 // periodic across the texture edge; all maps still share one 1024x512 atlas.
 const ANNULI_PER_TILE=6;
+// Shared immutable samples of a raised cosine furrow. The revised anatomy
+// uses an intrinsically warped arc phase; interpolated samples replace two
+// per-vertex cosines and keep the existing tight CPU/mesh budget. Legacy
+// diagnostic/contact geometry still uses its exact original expressions.
+const LIP_SAMPLES=512;
+const lipTable=Float64Array.from({length:LIP_SAMPLES},(_,i)=>Math.pow(.5+.5*Math.cos(i/LIP_SAMPLES*TAU),11));
 function makeAtlas(){
+ const coarseNoise=makeNoise(9,19,2);
+ const medNoise=makeNoise(29,67,3);
+ const fineNoise=makeNoise(101,181,4);
+ const phaseNoise=makeNoise(8,13,11);
+ const foldNoise=makeNoise(18,25,61);
+ const warpUNoise=makeNoise(47,67,102);
+ const warpVNoise=makeNoise(55,83,103);
+ const erosionNoise=makeNoise(15,31,78);
+ const ageNoise=makeNoise(5,12,89);
+ const mottleNoise=makeNoise(7,13,126);
+ const macroCreases=makeCreaseField(16,39,32,false),microCreases=makeCreaseField(36,89,53);
  const W=1024,H=512,N=W*H,height=new Float32Array(N),color=new Uint8Array(N*4),rough=new Uint8Array(N*4),normal=new Uint8Array(N*4);
+ const sine=(n,f)=>Float64Array.from({length:n},(_,i)=>Math.sin(TAU*(i/n)*f));
+ const sinV9=sine(H,9),sinV3=sine(H,3),sinV6=sine(H,6),sinV4=sine(H,4),sinU5=sine(W,5),sinU9=sine(W,9);
  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
    const u=x/W,v=y/H,k=y*W+x;
-   const coarse=noise(u,v,9,19,2),med=noise(u,v,29,67,3),fine=noise(u,v,101,181,4),grit=hash(x,y,5);
-   const phase=TAU*(u*ANNULI_PER_TILE+.045*(noise(u,v,8,13,11)-.5)+.006*Math.sin(TAU*v*9));
+   const coarse=coarseNoise(u,v),med=medNoise(u,v),fine=fineNoise(u,v),grit=hash(x,y,5);
+   const phase=TAU*(u*ANNULI_PER_TILE+.045*(phaseNoise(u,v)-.5)+.006*sinV9[y]);
    const broad=foldProfile(phase),lip=Math.pow(.5+.5*Math.cos(phase-.16),10);
    // Compression creases form broken local bands, not full rings of
    // identical corrugations printed on every elevated shoulder.
-   const oldFold=noise(u,v,18,25,61),strandGate=.16+.84*clamp((oldFold-.25)*1.8,0,1);
+   const oldFold=foldNoise(u,v),strandGate=.16+.84*clamp((oldFold-.25)*1.8,0,1);
+   // A short, irregular subsidiary compression lip gathers skin beside
+   // the annular furrow. Variable local amplitude/phase lets it peter out
+   // into flesh rather than print a secondary ring around the whole body.
+   const lipGate=.06+.94*strandGate*strandGate,softLip=lip*lipGate;
+   const gathered=Math.pow(.5+.5*Math.cos(phase-.63+(oldFold-.5)*1.58+.42*sinV3[y]),7)*strandGate*(.22+.78*med);
+   // Irregular soft compression creases stretch tangentially through the
+   // local flexible hide, feathering into the shoulder. Not polygonal plates.
+   const supple=Math.pow(.5+.5*Math.sin(phase*2.0+oldFold*7.1+coarse*3.3),8)*strandGate*med;
    const foldMask=(.16+.84*Math.pow(.5+.5*Math.cos(phase+.74),3))*strandGate;
    const wrinkle=Math.pow(.5+.5*Math.sin(phase*4+med*6.9+coarse*3.8),7)*foldMask;
    const fineWrinkle=Math.pow(.5+.5*Math.sin(phase*10+med*9.3+fine*1.3),8)*foldMask*(.3+.7*med);
    const scar=Math.pow(.5+.5*Math.sin(TAU*(v*21+(coarse-.5)*.47+med*.085)),10)*Math.pow(med,1.5)*(.2+.8*strandGate);
    const pore=Math.pow(Math.max(0,(fine-.62)*2.62),2);
-   // Large irregular cracked hide islands with a second, finer set of
-   // compressed boundaries. Warping and local boundary erosion leave
-   // rounded plates rather than a honeycomb or a blanket of tiny pores.
-   const wu=u+(coarse-.5)*.038+(noise(u,v,47,67,102)-.5)*.016+Math.sin(TAU*v*6)*.003;
-   const wv=v+(med-.5)*.016+(noise(u,v,55,83,103)-.5)*.007+Math.sin(TAU*u*5)*.005;
-   const cells=creaseField(wu,wv,16,39,32),little=creaseField(wu+.013,wv+.007,36,89,53);
-   const erosion=noise(u,v,15,31,78),age=noise(u+.04,v,5,12,89);
-   const crease=cells.edge*(.32+.68*cells.site)*(.32+.68*med)*(.52+.48*oldFold);
+   // Weathered leather has continuous rounded flesh, not separately
+   // colored polygonal stones. The macrocell edge only masks broken
+   // fissure segments: eliminate discontinuous nearest-site pigment
+   // and plate height. All broad pigment/swelling now comes from
+   // continuous periodic fields. Finer cracks retain tactile detail.
+   const wu=u+(coarse-.5)*.038+(warpUNoise(u,v)-.5)*.016+sinV6[y]*.003;
+   const wv=v+(med-.5)*.016+(warpVNoise(u,v)-.5)*.007+sinU5[x]*.005;
+   const cells=macroCreases(wu,wv),little=microCreases(wu+.013,wv+.007);
+   const erosion=erosionNoise(u,v),age=ageNoise(u+.04,v);
+   const crease=cells.edge*(.22+.78*oldFold)*(.38+.62*med)*(.38+.62*erosion);
    const micro=little.edge*(.28+.72*little.site)*(.24+.76*fine);
-   const plate=(1-cells.edge)*(.15+.85*cells.site);
+   const flesh=(.35+.65*oldFold)*(.45+.55*erosion);
+   const mottled=mottleNoise(u+.018*sinV4[y],v+.009*sinU9[x]);
    // Silt accumulates in sheltered fissures and gets worn off the broad
    // shoulders. Slow age variation breaks the repetition of the annuli.
    const worn=clamp((age-.24)*1.4,0,1)*(.3+.7*broad);
-   const deposit=clamp((erosion-.29)*1.40,0,1)*(.40+.60*age)*(1-.44*crease)*(1-.45*lip);
+   const deposit=clamp((erosion-.29)*1.40,0,1)*(.40+.60*age)*(1-.36*crease)*(1-.38*softLip);
    const pitDust=(.25+.75*erosion)*crease*med;
-   height[k]=.15*broad-.07*lip-.070*wrinkle-.030*fineWrinkle-.032*scar+.105*med+.074*fine+.020*grit-.075*pore-.180*crease-.055*micro+.038*plate+.044*deposit+.020*pitDust;
-   const shade=(coarse-.5)*49+(med-.5)*31+(fine-.5)*18+(grit-.5)*8-23*lip-22*wrinkle-8*fineWrinkle-14*scar-12*pore+8*broad-40*crease-12*micro+(cells.site-.5)*12+8*plate+17*deposit+15*worn+8*pitDust;
+   // A shallower macro fissure and smooth flesh swell, with distributed
+   // fine/grain relief rather than a hard raised plate edge. Shadows
+   // within compressed folds are principally albedo/roughness, not
+   // exaggerated normal spikes; geometry still supplies the big annuli.
+   height[k]=.074*broad-.041*softLip-.061*gathered-.054*supple-.070*wrinkle-.031*fineWrinkle-.026*scar+.071*med+.109*fine+.026*grit-.067*pore-.061*crease-.041*micro+.030*flesh+.030*deposit+.016*pitDust;
+   const shade=(coarse-.5)*43+(med-.5)*28+(mottled-.5)*44+(fine-.5)*18+(grit-.5)*7-23*softLip-22*gathered-21*supple-24*wrinkle-8*fineWrinkle-13*scar-12*pore+5*broad-19*crease-13*micro+4*flesh+19*deposit+16*worn+7*pitDust;
    const cool=(1-age)*(coarse-.5)*7;
-   const rgb=[114+shade+8*deposit+4*worn-cool,110+shade*.95+5*deposit+cool*.30,100+shade*.88-3*deposit+cool];
+   const warmth=(mottled-.5)*17+(age-.5)*12;
+   const rgb=[115+shade+11*deposit+5*worn+warmth-cool,108+shade*.96+6*deposit+warmth*.24+cool*.30,96+shade*.88-3*deposit-warmth*.4+cool];
    const off=k*4;for(let a=0;a<3;a++)color[off+a]=clamp(Math.round(rgb[a]),39,216);color[off+3]=255;
-   const rr=clamp(Math.round(226+14*fine+15*deposit+8*worn-20*lip-22*crease+8*age+6*plate),192,255);rough[off]=rough[off+1]=rough[off+2]=rr;rough[off+3]=255;
+   const rr=clamp(Math.round(226+14*fine+15*deposit+8*worn-19*softLip-19*gathered-15*supple-12*crease+8*age+5*flesh),192,255);rough[off]=rough[off+1]=rough[off+2]=rr;rough[off+3]=255;
  }
  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-   const k=(y*W+x)*4,dx=(height[y*W+(x+1)%W]-height[y*W+(x+W-1)%W])*4.7,dy=(height[((y+1)%H)*W+x]-height[((y+H-1)%H)*W+x])*2.9;
+   const k=(y*W+x)*4,dx=(height[y*W+(x+1)%W]-height[y*W+(x+W-1)%W])*5.55,dy=(height[((y+1)%H)*W+x]-height[((y+H-1)%H)*W+x])*3.25;
    const inv=1/Math.hypot(dx,dy,1);
    normal[k]=Math.round((.5-.5*dx*inv)*255);normal[k+1]=Math.round((.5-.5*dy*inv)*255);normal[k+2]=Math.round((.5+.5*inv)*255);normal[k+3]=255;
  }
@@ -114,13 +163,13 @@ function mergeReal(key,image,fallback){
    if(key==='map'){
      const l=src[i]*.24+src[i+1]*.62+src[i+2]*.14;
      const leather=clamp(l*1.56+22,49,175);
-     // Preserve original fractured wrinkles, desaturate the reddish asset.
-     out[i]=Math.round(base[i]*.76+leather*.24);
-     out[i+1]=Math.round(base[i+1]*.76+leather*.22);
-     out[i+2]=Math.round(base[i+2]*.76+leather*.20);
+     // Keep local fractured wrinkles and gently desaturate the reddish CC0 leather.
+     out[i]=Math.round(base[i]*.74+leather*.26);
+     out[i+1]=Math.round(base[i+1]*.74+leather*.24);
+     out[i+2]=Math.round(base[i+2]*.74+leather*.22);
    }else if(key==='normalMap'){
-     const x=((base[i]-127.5)/127.5)*.96+((src[i]-127.5)/127.5)*.62;
-     const y=((base[i+1]-127.5)/127.5)*.96+((src[i+1]-127.5)/127.5)*.62;
+     const x=((base[i]-127.5)/127.5)*.88+((src[i]-127.5)/127.5)*.65;
+     const y=((base[i+1]-127.5)/127.5)*.88+((src[i+1]-127.5)/127.5)*.65;
      const inv=1/Math.hypot(x,y,1);
      out[i]=Math.round((.5+.5*x*inv)*255);out[i+1]=Math.round((.5+.5*y*inv)*255);out[i+2]=Math.round((.5+.5*inv)*255);
    }else{
@@ -156,6 +205,9 @@ export function createWormV3(w,options={}){
  // regression (geometry attributes, not the new material). It does not
  // select a lower-quality production profile.
  const sculpted=options.sculptedDetail!==false,uvPeriod=TAU*(sculpted?ANNULI_PER_TILE:3);
+ // Keep the previously accepted W1 sculpture available for deterministic
+ // regression tests. The new post-saddle shape uses the same draw topology.
+ const revised=sculpted&&high&&options.anatomyRevision!==false;
  let identity=0;
  for(const c of String(w.id??'worm'))identity=(Math.imul(identity,31)+c.charCodeAt(0))|0;
  const dye=hash(identity,17,93),dyePhase=TAU*dye;
@@ -170,7 +222,7 @@ export function createWormV3(w,options={}){
  for(const [name,data,n] of [['position',pos,3],['normal',nor,3],['color',col,3],['uv',uv,2]])geometry.setAttribute(name,new THREE.BufferAttribute(data,n).setUsage(THREE.DynamicDrawUsage));
  geometry.setIndex(ind);geometry.setDrawRange(0,0);
  const textures=acquire();
- const material=new THREE.MeshPhysicalMaterial({...textures,color:0xffffff,roughness:1,metalness:0,vertexColors:true,normalScale:new THREE.Vector2(1.12,1.08),specularIntensity:.42,clearcoat:0});materials.add(material);
+ const material=new THREE.MeshPhysicalMaterial({...textures,color:0xffffff,roughness:1,metalness:0,vertexColors:true,normalScale:new THREE.Vector2(1.01,1.00),specularIntensity:.39,clearcoat:0});materials.add(material);
  const mesh=new THREE.Mesh(geometry,material);mesh.frustumCulled=true;geometry.boundingSphere=new THREE.Sphere(new THREE.Vector3(),0);mesh.castShadow=true;mesh.receiveShadow=true;
  const group=new THREE.Group();group.add(mesh);group.name='Original layered-muscle sandworm';
  const cos=Array.from({length:stride},(_,j)=>Math.cos(j/sides*TAU)),sin=Array.from({length:stride},(_,j)=>Math.sin(j/sides*TAU));
@@ -251,6 +303,24 @@ export function createWormV3(w,options={}){
     const muscle=.022*Math.sin(s*.77)+.015*Math.sin(s*1.51);
     const pigment=.5+.5*Math.sin(s*.48+1.5*Math.sin(s*.19)+(w.ai?2.1:0));
     const ribAge=.5+.5*Math.sin(s*2.29+.73*Math.sin(s*.77));
+    // Intrinsic longitudinal load: some consecutive annuli telescope into
+    // broad flesh, others expose a narrow folded lip. Arc length is stable
+    // as the creature turns, so folds never swim across the body. Preserve
+    // the entire former front saddle and a margin for difference normals;
+    // enemies retain their mouth/neck collar. No new geometry or UV storage.
+    const morphGate=revised?clamp((s-(hero?4.60:.82))/(hero?1.38:1.08),0,1):0;
+    const morph=morphGate*morphGate*(3-2*morphGate)*(hero?.48:1);
+    let offset=0,widthWarp=0,lipRoll=0,load=0,shoulderGain=1,grooveGain=1,innerGain=1;
+    if(morph){
+      const slow=Math.sin(s*1.57+.52*Math.sin(s*.43)),quick=Math.sin(s*3.31);
+      offset=morph*(1.06*slow+.49*quick);
+      load=.55*ribAge+.45*(.5+.5*slow);
+      widthWarp=morph*(.96*slow+.26*quick);
+      lipRoll=morph*(.30*quick+.14*(ribAge-.5));
+      shoulderGain=1-morph*(.18-.13*load);
+      grooveGain=1-morph*(.73-.67*load);
+      innerGain=1-morph*(.82-.57*load);
+    }
     const weatherA=s*.85+pigment*2.4,weatherB=-s*.47;
     const sa=Math.sin(weatherA),ca=Math.cos(weatherA),sb=Math.sin(weatherB),cb=Math.cos(weatherB);
     // These shifts depend on arc length only, not the angular vertex. Hoist
@@ -263,14 +333,41 @@ export function createWormV3(w,options={}){
       const j0=j,cr=cos[j0],sr=sin[j0],a2=angular2[j0],a3=angular3[j0];
       const shadeWave=shiftedSin(a2,sh2shade);
       const corr0=phase+.27*shiftedSin(a3,sh3)+.13*shiftedSin(angular7[j0],sh7)+.055*shiftedSin(angular11[j0],sh11);
-      const corr=anatomy?corr0+sectionWarp+anatomy*.12*shadeWave:corr0;
-      // Broad raised shoulder, asymmetric lips, compressed double folds.
-      // Lower amplitudes yield more believable flesh and consistent rider contact.
-      const shoulder=foldProfile(corr);
-      const groove=pow11(.5+.5*Math.cos(corr-.14));
-      const innerFold=pow11(.5+.5*Math.cos(corr*2-1.15+.25*shiftedSin(a3,sh3inner)));
-      const flute=pow7(.5+.5*shiftedSin(angular9[j0],sh9));
+      let corr=anatomy?corr0+sectionWarp+anatomy*.12*shadeWave:corr0;
       const mantle4=shiftedCos(angular4[j0],sh4),mantle3=shiftedSin(a3,sh3mantle);
+      const innerShift=.25*shiftedSin(a3,sh3inner);
+      let shoulder,groove,innerFold;
+      if(morph){
+        // Smoothly arch the annular seams over the flank. A monotonic cubic
+        // remap keeps the lip and UV aligned while changing the ridge-to-
+        // valley width and direction of the overhang. It meets exactly at
+        // each full cycle; variable load fuses or opens the compressed lip.
+        const cycles=(corr+offset+morph*(.46*mantle3+.29*shadeWave+.18*mantle4))/TAU;
+        const whole=Math.floor(cycles),f=cycles-whole;
+        const q=f+f*(1-f)*(lipRoll+widthWarp*(f-.5));
+        const warped=whole+q;
+        corr=warped*TAU;
+        // Inline the exact shoulder and lips in the vertex kernel. Avoid
+        // boxed numeric returns/GC pressure if the engine does not inline
+        // small helpers inside this already-large dynamic update function.
+        let profile;
+        if(q<.23){const a=q/.23;profile=a*a*(3-2*a);}
+        else if(q<=.61)profile=1;
+        else{const b=(q-.61)/.39;profile=1-b*b*(3-2*b);}
+        shoulder=profile*shoulderGain;
+        const gx=(warped-.14/TAU)*LIP_SAMPLES,gi=Math.floor(gx),gf=gx-gi;
+        const ga=lipTable[gi&(LIP_SAMPLES-1)],gb=lipTable[(gi+1)&(LIP_SAMPLES-1)];
+        groove=(ga+(gb-ga)*gf)*grooveGain*(1+morph*.16*(flankWeight[j0]-.5));
+        const ix=(warped*2+(-1.15+innerShift)/TAU)*LIP_SAMPLES,ii=Math.floor(ix),iff=ix-ii;
+        const ia=lipTable[ii&(LIP_SAMPLES-1)],ib=lipTable[(ii+1)&(LIP_SAMPLES-1)];
+        innerFold=(ia+(ib-ia)*iff)*innerGain;
+      }else{
+        // Bit-exact former saddle, mouth collar, legacy and low profile.
+        shoulder=foldProfile(corr);
+        groove=pow11(.5+.5*Math.cos(corr-.14));
+        innerFold=pow11(.5+.5*Math.cos(corr*2-1.15+innerShift));
+      }
+      const flute=pow7(.5+.5*shiftedSin(angular9[j0],sh9));
       const mantle=.022*mantle4+.011*shiftedSin(angular8[j0],sh8)+.013*mantle3;
       const irregular=mantle+muscle+.007*shiftedSin(angular13[j0],sh13);
       const flankWear=bloom*flankWeight[j0]*(.012*(ribAge-.5)*shoulder-.014*(pigment-.5)*groove);

@@ -15,14 +15,14 @@ const active=(view)=>({
 });
 function lengthOf(body){let length=0;for(let i=1;i<body.length;i++)length=Math.fround(length+Math.hypot(body[i].x-body[i-1].x,body[i].z-body[i-1].z));return length;}
 
-test('SM-027 original posterior anatomy retains front saddle geometry, legacy topology and fully buried outline',()=>{
+test('SM-027 original W1 diagnostic retains front saddle geometry, legacy topology and fully buried outline',()=>{
  let exactFront=0,changedRear=0,maxDisplacement=0,deep=0,poses=0;
  for(const growth of [0,80]){
   const game=createGame({seed:14261226,aiCount:0,foodCount:0,worldSize:1000});game.status='playing';
   const w=game.player;
   // A controlled consumed-food fixture grows the worm through actual rules.
   if(growth){game.food.push({id:77,x:w.x,z:w.z,value:growth,kind:'spice'});updateGame(game,{},dt);assert.ok(w.size>1.5);}
-  const older=createWormV3(w,{own:true,quality:'high',sculptedDetail:false}),newer=createWormV3(w,{own:true,quality:'high'});
+  const older=createWormV3(w,{own:true,quality:'high',sculptedDetail:false}),newer=createWormV3(w,{own:true,quality:'high',anatomyRevision:false});
   try {
    for(const input of route){
     for(let i=0;i<60;i++)updateGame(game,input,dt);
