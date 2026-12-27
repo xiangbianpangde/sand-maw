@@ -168,14 +168,20 @@ export function createWormV3(w,options={}){
  const angular2=Array.from({length:sides},(_,j)=>[Math.sin(j/sides*TAU*2),Math.cos(j/sides*TAU*2)]);
  const angular3=Array.from({length:sides},(_,j)=>[Math.sin(j/sides*TAU*3),Math.cos(j/sides*TAU*3)]);
  const cx=new Float32Array(max),cy=new Float32Array(max),cz=new Float32Array(max),ss=new Float32Array(max),depths=new Float32Array(max);
- let disposed=false;
- function update(w,groundHeight,dt=0){
+ let disposed=false, distant=false;
+ function update(w,groundHeight,dt=0,headDistance=0){
   if(disposed)return;
   group.visible=w.alive!==false;if(!group.visible)return;
   const source=w.body?.length>1?w.body:[{x:w.x,z:w.z},{x:w.x-Math.cos(w.angle||0)*5,z:w.z-Math.sin(w.angle||0)*5}];
   const r=Math.max(.36,w.size||1),jump=Math.max(0,w.jumpHeight||0);
   const cumulative=new Float32Array(source.length);for(let i=1;i<source.length;i++)cumulative[i]=cumulative[i-1]+Math.hypot(source[i].x-source[i-1].x,source[i].z-source[i-1].z);
-  const length=Math.max(.05,cumulative[cumulative.length-1]),count=clamp(Math.ceil(length/Math.max(.065,r*(high?(hero?.053:.072):.14)))+1,3,max);
+  const length=Math.max(.05,cumulative[cumulative.length-1]);
+  // Keep full close-up topology for the rider and enemy tails near the player.
+  // Hysteresis keeps the ring count stable when a worm crosses the far boundary.
+  const nearestBound=headDistance-length-r;
+  distant=!hero&&(distant?nearestBound>24:nearestBound>30);
+  const spacing=high?(hero?.053:distant?.14:.072):.14;
+  const count=clamp(Math.ceil(length/Math.max(.065,r*spacing))+1,3,max);
   let k=1;
   for(let i=0;i<count;i++){
     const at=length*i/(count-1);while(k<source.length-1&&cumulative[k]<at)k++;
@@ -254,7 +260,11 @@ export function createWormV3(w,options={}){
   // covers Float32 rounding. Ignore unused preallocated vertices.
   geometry.boundingSphere.center.set((minX+maxX)*.5,(minY+maxY)*.5,(minZ+maxZ)*.5);
   geometry.boundingSphere.radius=Math.hypot(maxX-minX,maxY-minY,maxZ-minZ)*.5+Math.max(.025,r*.035);
-  geometry.setDrawRange(0,(count-1)*sides*6);for(const a of Object.values(geometry.attributes))a.needsUpdate=true;
+  geometry.setDrawRange(0,(count-1)*sides*6);
+  // Upload only the active indexed rings, not unused maximum-capacity vertices.
+  for(const a of Object.values(geometry.attributes)){
+    a.clearUpdateRanges();a.addUpdateRange(0,count*stride*a.itemSize);a.needsUpdate=true;
+  }
  }
  function dispose(){if(disposed)return;disposed=true;group.remove(mesh);geometry.dispose();materials.delete(material);material.dispose();release();}
  return {group,update,dispose,mesh,metrics:()=>({assetMapsLoaded,assetMapsApplied,triangles:geometry.drawRange.count/3,resolution:[1024,512],sides,headDepth:depths[0]})};

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {cinematicPixelRatio} from './render-budget.js';
 import {createRiderV3} from './rider-v3.js';
 import {installRiderReadability} from './rider-readability.js';
 import {createWormV3} from './worm-v3.js';
@@ -51,9 +52,9 @@ function headGeometry(lite=false){
   ].map(([x,y])=>new THREE.Vector2(x,y)),lite?10:20);g.rotateZ(-Math.PI/2);return g;
 }
 
-export function createVisual(canvas,{riderBounce=1}={}) {
+export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false}={}) {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!MOBILE,alpha:false,powerPreference:'high-performance'});
-  let quality=MOBILE?'medium':'high';
+  let quality=MOBILE?'medium':'high',cinematicScale=1;
   renderer.outputColorSpace=THREE.SRGBColorSpace;
   renderer.toneMapping=THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure=.98;
@@ -873,7 +874,7 @@ export function createVisual(canvas,{riderBounce=1}={}) {
     const h=Math.max(1,Math.floor(canvas.clientHeight||window.innerHeight||480));
     if(w===width&&h===height)return;
     width=w;height=h;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,quality==='ultra'?.5:quality==='low'?.85:quality==='medium'?(MOBILE?1.25:1.35):MOBILE?1.5:1.85));
+    renderer.setPixelRatio(quality==='high'?cinematicPixelRatio(w,h,window.devicePixelRatio,cinematicScale,MOBILE,adaptiveHigh):Math.min(window.devicePixelRatio||1,quality==='ultra'?.5:quality==='low'?.85:MOBILE?1.25:1.35));
     renderer.setSize(w,h,false);camera.aspect=w/h;
     camera.fov=viewMode==='high'?(w/h<.95?61:55):(w/h<.95?64:58); camera.updateProjectionMatrix();
     dustMat.uniforms.uPixelHeight.value=h*renderer.getPixelRatio()*.85;
@@ -965,6 +966,7 @@ export function createVisual(canvas,{riderBounce=1}={}) {
   function setViewMode(mode){const next=mode==='high'?'high':'cinematic';if(next===viewMode)return viewMode;viewMode=next;cameraReady=false;camera.position.set(0,0,0);camLook.set(0,0,0);width=height=0;resize();return viewMode;}
   function setQuality(q){
     const next=q==='ultra'?'ultra':q==='low'?'low':q==='high'?'high':'medium';if(next===quality)return;
+    cinematicScale=1;
     const swapUltra=((quality==='ultra'||quality==='low')?quality:'fine')!==((next==='ultra'||next==='low')?next:'fine');quality=next;terrainWorld=0;updateRiderTier();
     if(swapUltra)clearWormVisuals();
     if(quality!=='high'){clearV3Worms();clearV3Desert();}
@@ -974,6 +976,10 @@ export function createVisual(canvas,{riderBounce=1}={}) {
     if(quality==='ultra'){for(const p of particles)p.life=0;dust.visible=false;}
     dustMat.uniforms.uMaxPoint.value=quality==='ultra'?15:quality==='low'?26:64;
     width=0;height=0;resize();
+  }
+  function setCinematicScale(scale){
+    if(!adaptiveHigh||quality!=='high'||scale===cinematicScale)return;
+    cinematicScale=clamp(scale,.42,1);width=height=0;resize();
   }
   function render(state,dt=1/60,drawFrame=true){
     if(!state)return;
@@ -991,7 +997,7 @@ export function createVisual(canvas,{riderBounce=1}={}) {
       if(quality==='high' && a.head.visible){
         let fine=wormsV3.get(id);
         if(!fine){fine=createWormV3(w,{quality,own:w.id===player?.id});wormsV3.set(id,fine);scene.add(fine.group);}
-        fine.group.visible=true;fine.update(w,sandHeight,dt);
+        fine.group.visible=true;fine.update(w,sandHeight,dt,adaptiveHigh&&player?Math.hypot(w.x-player.x,w.z-player.z):0);
         if(a.own&&rider.visible&&riderV3)riderV3.anchorToWorm(fine.mesh);
         if(fine.mesh?.material)a.shell.material=fine.mesh.material;a.shell.geometry=headGeoV3;
         if(a.tube)a.tube.mesh.visible=false;a.segs.visible=false;
@@ -1042,5 +1048,5 @@ export function createVisual(canvas,{riderBounce=1}={}) {
     cinematicLighting.dispose();renderer.dispose();
   }
   resize();
-  return {resize,render,dispose,reset,setViewMode,getVisualMetrics,getViewMode:()=>viewMode,getCamera:()=>camera,cameraHeading:()=>heading,setQuality,renderer,scene};
+  return {resize,render,dispose,reset,setViewMode,getVisualMetrics,getViewMode:()=>viewMode,getCamera:()=>camera,cameraHeading:()=>heading,setQuality,setCinematicScale,renderer,scene};
 }
