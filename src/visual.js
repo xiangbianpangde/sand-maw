@@ -9,6 +9,7 @@ import {CINEMA_SUN,CINEMA_FOG,createCinematicLighting,centerSunShadow} from './c
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {billboardBounds,selectVisibleLabels} from './label-layout.js';
 import {cinematicChaseProfile} from './camera-framing.js';
+import {createOuterErgGeometry,createOuterErgMaterial} from './outer-erg.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
@@ -54,7 +55,7 @@ function headGeometry(lite=false){
   ].map(([x,y])=>new THREE.Vector2(x,y)),lite?10:20);g.rotateZ(-Math.PI/2);return g;
 }
 
-export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true}={}) {
+export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true,outerErgBackdrop=true}={}) {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!MOBILE,alpha:false,powerPreference:'high-performance'});
   let quality=MOBILE?'medium':'high',cinematicScale=1;
   const profiler=profile?createFrameProfiler(renderer.getContext()):null;
@@ -126,6 +127,20 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
   applyCinemaPreset();
 
   let terrain=null,terrainWorld=0,border=null,rocks=null;
+  let outerErg=null;
+  function clearOuterErg(){
+    if(outerErg){scene.remove(outerErg);outerErg.geometry.dispose();outerErg.material.dispose();outerErg=null;}
+    sky.renderOrder=0;
+  }
+  function setupOuterErg(size){
+    clearOuterErg();
+    if(quality!=='high'||!outerErgBackdrop)return;
+    outerErg=new THREE.Mesh(createOuterErgGeometry(size),createOuterErgMaterial());
+    outerErg.name='outer-erg-relief';outerErg.renderOrder=-1;
+    // Keep the unmodified sky behind the depth-writing outer relief.
+    sky.renderOrder=-2;
+    scene.add(outerErg);
+  }
   let desertV3=null,riderV3=null;const wormsV3=new Map();
   function clearV3Worms(){for(const v of wormsV3.values()){scene.remove(v.group);v.dispose?.();}wormsV3.clear();}
   function clearV3Desert(){if(desertV3){scene.remove(desertV3.group);desertV3.dispose?.();desertV3=null;}}
@@ -188,6 +203,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
   const rockGeo=new THREE.DodecahedronGeometry(1,0),rockMat=new THREE.MeshStandardMaterial({color:0x856345,roughness:1}),rockMatUltra=new THREE.MeshBasicMaterial({color:0x856345});
   const obj=new THREE.Object3D();
   function setupTerrain(size) {
+    setupOuterErg(size);
     if(terrain){scene.remove(terrain,border,rocks);terrain.geometry.dispose();border.geometry.dispose();border.material.dispose();rocks.dispose();}
     terrainWorld=size; const extent=size+170, N=quality==='ultra'?64:quality==='low'?96:quality==='medium'?144:192;
     const g=new THREE.PlaneGeometry(extent,extent,N,N);g.rotateX(-Math.PI/2);
@@ -973,7 +989,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     profiler?.reset();
     const swapUltra=((quality==='ultra'||quality==='low')?quality:'fine')!==((next==='ultra'||next==='low')?next:'fine');quality=next;terrainWorld=0;updateRiderTier();
     if(swapUltra)clearWormVisuals();
-    if(quality!=='high'){clearV3Worms();clearV3Desert();}
+    if(quality!=='high'){clearV3Worms();clearV3Desert();clearOuterErg();}
     renderer.shadowMap.enabled=quality!=='low'&&quality!=='ultra';
     applyCinemaPreset();lastP={x:1e6,z:1e6};
     sky.visible=quality!=='ultra';foodMesh.material=quality==='ultra'?foodMatUltra:foodMat;
@@ -1052,7 +1068,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     clearWormVisuals();
   }
   function dispose(){
-    reset();riderV3?.dispose?.();wakeGeo.dispose();wakeUltraMat.dispose();traceG.dispose();traceMat.dispose();traceMatFine.dispose();skinTex.dispose();sandLiteTex.dispose();clothTex.dispose();heroClothGeometry.dispose();heroMetalGeometry.dispose();detailedClothMat.dispose();detailedMetalMat.dispose();
+    clearOuterErg();reset();riderV3?.dispose?.();wakeGeo.dispose();wakeUltraMat.dispose();traceG.dispose();traceMat.dispose();traceMatFine.dispose();skinTex.dispose();sandLiteTex.dispose();clothTex.dispose();heroClothGeometry.dispose();heroMetalGeometry.dispose();detailedClothMat.dispose();detailedMetalMat.dispose();
     for(const g of riderGeos)g.dispose();for(const m of [cloth,hoodMat,scarfMat,steel,capeMat])m.dispose();
     foodMesh.dispose();halos.dispose();rocks?.dispose();
     for(const x of[armorGeo,headGeo,headGeoV3,armorGeoLite,headGeoLite,rimGeo,rimGeoLite,innerGeo,toothGeo,markGeo,foodGeo,haloGeo,rockGeo,dustGeo,terrain?.geometry,border?.geometry,sky.geometry])x?.dispose();

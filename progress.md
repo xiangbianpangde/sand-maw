@@ -345,3 +345,21 @@
 - 独立实际WebGL2/SwiftShader锁定HIGH native960×600 DPR1 seed14261226，tracked/drift/opposite/emerge/deep/high和shell诊断七对0 JS/着色器错误、每对真实game/camera/opponents、draw/tri/points/lines、钩/脚接触与可见状态相同。tracked/drift/opposite/emerge全场逐像素相同77.48/70.09/82.37/81.72%，变化来自虫体；deep 99.9118%相同（508像素远处虫体改变），两侧潜深4.927902、骑手不可见、完整地形压力保护且camera clearance相同。原画客观游戏状态相等不表示主观参考相似率。
 - 独立审美锁定序数58→66.5/100（+8.5，向量3.5/3/3.5/3.5/3），close drift敌虫不均匀压缩环节打破机械重复、high远景自然收束与宽褶皱清晰；主虫暖柔皮肤保留鞍区。尚有粗糙/岩石化问题，非3A证明。拒绝SM037（56.5→54.5），另行SM040整体衣袍。
 - 精确生产实际可信输入A/D转向1.537/1.996rad、松键稳定差0/0、指针恢复2.055/1.523rad；C high↔cinematic；S 4.324深潜→0浮出，骑手隐藏/恢复、fatal=null、toast空。SFX双控/storage 0→1→0，显式Ultra未污染medium保存设置；390×844竖屏九控件屏内、scrollWidth390，无错误。未测试真实物理触摸或新硬件GPU帧率。#3保持开放。V8.3回滚保留，SM041待GitHub/Site公开核验与原生视频交付后才标记完成。
+
+
+## SM-038 / SM-041 — PASS（V8.4 沙虫公开及真实验收视频已交付）
+- GitHub main cc75ecd7dc3c62c51cb214449069f0647e405910/tree 9a526c32a652167c34e881fd52c11355561c2a4f，Site18 公开源 703443e6f293a9923d1132d514484b97c3eef063，部署北京时间19:49:07成功。保留 V8.3/ Site17 回滚。
+- 实际发布 index-B21st1M3.js SHA256 0cc18093b5372ece8c69f757726d9c0ca06d36bbfe583b5e4db12253af43c34d，CSS a8f6d7dbc448dbec569e7eda5944babf38023d1d375907287a2b8ada0c994aca；全部11个公开资产精确哈希核验。独立原生12.25秒真实游戏回放审查通过，2026-12-27 19:50:02北京时间已送达用户。固定6fps抽样重复到24fps，不是实时FPS。
+
+## SM-040 / SM-042 — 私有独立原画 NO-GO（V8.4精确基线）
+- SM040 原创连接衣袍作者104/104 JS、11/11 controller、构建通过；独立实际 HIGH 960×600 DPR1 3对同游戏相机、四接触一致、零错误，draw不变/三角面少13,600；实际衣袍暗色圆鼓如硬盾背包，遮挡旧束带，强烈退化；独立主观序数56.5→45（−11.5），不发布。新SM043狭长开边布料垂坠另行开发。
+- SM042 天际线 R2 作者定向4/4，独立实际 HIGH tracked/drift两对同状态、四接触一致、零错误，draw不变/+3360三角面；平坦过大的硬边色带覆盖天空，像剪纸山脉；序数48.5→40.5（−8），不发布。SM044重新建立真实连续三维坡面，另行独立验收。
+- 2026-12-27 19:53 SGT 外部独立试玩 AMD RX9070XT HIGH 固定seed反馈 #2 确认V8.4虫节变化和沟槽局部柔和；仍需改善高沙棱、笨重兜帽、空旷地平线，疑似单帧右脚角片尚未复现，非已确认缺陷。#3同硬件此次0.728/0.797/0.717FPS，p95 1866.2ms，地形预热ready 9.9ms；与此前不同GPU不能比较倍率，原画仍未达到流畅目标，不关闭Issue。
+
+
+## SM-044 — PASS（技术与独立原画门禁；V8.5公开及视频待验收）
+- 精确 V8.4 基线 cc75ecd7dc3c62c51cb214449069f0647e405910，Site18原源703443e6f293a9923d1132d514484b97c3eef063；仅3源码/测试文件 src/outer-erg.js、src/visual.js、test/outer-erg.test.mjs，补丁SHA256 a10eb3dbd645a8e0f0a2500162e752bef06b2f22ae6ef363bc4fe28cb27126e7；独立实际夹具全部候选src与生产源码逐字节一致。新连续原创世界空间三维沙丘 relief 5040顶点/9792三角面，共享法线真实坡面光照与自遮挡、原天空不变；仅HIGH新增1个轻量绘制，不新增PBR、贴图、阴影和碰撞。原场地、物理、人物、虫体、镜头不变。独立完整JS104/104、controller11/11、生产构建成功，index-BnZzRgUE.js SHA256 0f34ab75c26c8ad90dce9c0ead4dac8bac5a434ada0438c6f37a973862d3751f，CSS原样SHA256 a8f6d7dbc448dbec569e7eda5944babf38023d1d375907287a2b8ada0c994aca；硬件GPU耗时/整局实际FPS未验证。
+- 独立锁定HIGH软件WebGL2 SwiftShader，seed14261226，960×600 native DPR1 tracked、drift、opposite、emerge、deep、high及390×844 portrait共7组实际同状态原画A/B。真实游戏/相机/敌虫/四接触和可见状态一致，0 JS/着色器错误；实际draw +1/tri +9792，点线不变。tracked RGB94.8543%逐像素完全相同（变化仅远处上边y80–137、下半幅0），drift99.1443%（远处x570–959 y155–261、下半幅0），opposite100%（近丘真实遮挡），emerge97.3493%，deep98.8087%（仅远处、骑手隐藏，camera clearance 3.74843349一致），high100%，portrait99.3225%。独立序数评分48.5→58.5/100（+10，向量2.5/3/3/4），真实坡面层次与空气透视、自然局部遮挡、无巨型图形带或新增截断；仍有轻微坡面折面和周期纹理，不宣称3A或参考相似百分比。
+- HIGH显式私有关闭 SM044 时 actual 576000/576000 RGB全等且draw/tri/points相同。低档初次因旧有Math.random装饰粒子产生背景外的小像素差（非新远景），保留原证据；第二次在私有QA夹具逐次模拟/渲染重置相同随机序列（不改变生产源码）解混淆，独立A/B及A/A control，MEDIUM576000、LOW416160、ULTRA144000 RGB像素分别100%逐字节全等，共1,136,160每组；实际draw、tri、points、lines一致，0 JS/着色器错误。无新远景几何在低档，未宣称硬件FPS。
+- 精确生产实际软件WebGL2可信输入A/D转向3.077/2.029rad、松键稳定差0/0、主动指针接管2.024/2.072rad；实际A/D键和指针事件可信。C高位↔电影、S潜深4.1865898146→0，骑手隐藏/恢复、playing fatal=null、toast清空。SFX上下控件与storage关→开→关；显式Ultra未污染保存的medium。390×844九个控件屏内，无组件文字溢出、scrollWidth390。未测试真实物理触屏或实际新硬件GPU/FPS；#3仍独立开放，未修改Issue。
+- 本轮拒绝SM040/042，不合入；SM043/046/047另行隔离。SM048待独立真实MP4审查、GitHub/Site同步公开与用户交付后才勾选。保留V8.4回滚。
