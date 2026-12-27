@@ -2,6 +2,11 @@
 // geometry budget change. RGB is one trench profile; A is a separate wake.
 export const GROOVE_HOLD=34, GROOVE_END=48, GROOVE_STEP=.4;
 const TILE=16;
+// A softly rounded bank instead of a narrow raised wall. The original
+// normalized support radius stays fixed, preserving the atlas stamp budget.
+const CUT_INNER=.20,CUT_OUTER=1.16;
+const BERM_START=.60,BERM_CREST=1.27,BERM_END=1.77,BERM_STRENGTH=.50;
+const SCRAPE_START=.48,SCRAPE_CREST=.82,SCRAPE_END=1.13,SCRAPE_STRENGTH=.31;
 const factor=(age)=>age<=GROOVE_HOLD?1:age>=GROOVE_END?0:(GROOVE_END-age)/(GROOVE_END-GROOVE_HOLD);
 const smooth=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};
 
@@ -38,7 +43,7 @@ export function createGrooveLifetime(size, bytes=new Uint8Array(size*size*4)){
     let dirty=setByte(k,r);dirty=setByte(k+1,g)||dirty;dirty=setByte(k+2,b)||dirty;return dirty;
   }
   function stampTrench(i,d,tile=tileFor(i)){
-    if(d>=1.77)return false;
+    if(d>=BERM_END)return false;
     // Identical double computations must compare as the same float32 distance.
     const f=Math.fround(d),old=field[i],age=now-rgbTime[i],k=i*4;
     if(age<=GROOVE_HOLD){
@@ -49,11 +54,11 @@ export function createGrooveLifetime(size, bytes=new Uint8Array(size*size*4)){
     // calculating the two remaining profile channels whenever the old cut wins.
     const weaker=f>old&&age<GROOVE_END,oldFactor=weaker?factor(age):0;
     const oldCut=weaker?Math.round(base[k+1]*oldFactor):0;
-    if(oldCut>0&&d>=1.06)return false;
-    const cut=1-smooth(.36,1.06,d),g=Math.round(cut*255);
+    if(oldCut>0&&d>=CUT_OUTER)return false;
+    const cut=1-smooth(CUT_INNER,CUT_OUTER,d),g=Math.round(cut*255);
     if(weaker&&oldCut>0&&g<=oldCut)return false;
-    const berm=.86*smooth(.82,1.17,d)*(1-smooth(1.17,1.77,d));
-    const scrapes=.43*smooth(.56,.77,d)*(1-smooth(.77,1.,d));
+    const berm=BERM_STRENGTH*smooth(BERM_START,BERM_CREST,d)*(1-smooth(BERM_CREST,BERM_END,d));
+    const scrapes=SCRAPE_STRENGTH*smooth(SCRAPE_START,SCRAPE_CREST,d)*(1-smooth(SCRAPE_CREST,SCRAPE_END,d));
     const r=Math.round(berm*255*(1-cut)),b=Math.round(scrapes*255);
     if(weaker&&oldCut===0&&g===0&&Math.max(r,b)<=Math.max(Math.round(base[k]*oldFactor),Math.round(base[k+2]*oldFactor)))return false;
     return setRgb(i,f,r,g,b,tile);

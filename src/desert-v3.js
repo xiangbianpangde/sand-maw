@@ -36,7 +36,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight,vertexSpeciali
     uniform float uTrackSpan;
     vec2 trackUV(vec2 p){return p/uTrackSpan+.5;}
     vec4 traceAt(vec2 p){vec2 uv=trackUV(p);vec2 edge=smoothstep(vec2(0.),vec2(.015),uv)*smoothstep(vec2(0.),vec2(.015),1.-uv);return texture2D(tSandTracks,clamp(uv,0.,1.))*edge.x*edge.y;}
-    float traceH(vec2 p){vec4 t=traceAt(p);return -.62*t.g+.31*t.r+.21*t.a*(1.-t.g);}
+    float traceH(vec2 p){vec4 t=traceAt(p);return -.46*t.g+.31*t.r+.21*t.a*(1.-t.g);}
     uniform vec4 uDiveSwells[4];
     uniform vec4 uDiveAxes[4];
     float swellH(vec2 p){
