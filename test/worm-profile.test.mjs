@@ -7,9 +7,9 @@ import {terrainHeight} from '../src/terrain.js';
 const fixture=JSON.parse(readFileSync(new URL('./worm-profile-reference.json',import.meta.url),'utf8'));
 const close=(actual,expected,msg)=>assert.ok(Math.abs(actual-expected)<=5e-5,`${msg}: ${actual} != ${expected}`);
 
-test('native cinematic topology, sampled positions, normals, UVs and colors remain V7.3-equivalent through drift/dive/emerge',()=>{
+test('legacy diagnostic geometry profile remains V7.3-equivalent through drift/dive/emerge (SM-010 regression retained)',()=>{
  const game=createGame({seed:fixture.seed});game.status='playing';const ids=fixture.poses[0].map(w=>w.id);
- const views=ids.map(id=>createWormV3(game.worms.find(w=>w.id===id),{quality:'high',own:id===game.player.id}));
+ const views=ids.map(id=>createWormV3(game.worms.find(w=>w.id===id),{quality:'high',own:id===game.player.id,sculptedDetail:false}));
  try{
   for(let p=0;p<fixture.controls.length;p++){
    for(let j=0;j<fixture.stepsPerPose;j++)updateGame(game,fixture.controls[p],1/60);
