@@ -14,6 +14,7 @@ export function createGrooveLifetime(size, bytes=new Uint8Array(size*size*4)){
   const nextDue=new Float64Array(tilesN);nextDue.fill(Infinity);
   const active=new Set(),tilePixels=new Array(tilesN),tileCounts=new Uint16Array(tilesN);
   rgbTime.fill(-Infinity);wakeTime.fill(-Infinity);
+  let occupancyVersion=0;
   let now=0,globalDue=Infinity,ageChecks=0,ageTiles=0,ageTexels=0,ageChanges=0,retiredRgb=0,retiredWake=0,maxTilesPerSweep=0,deferredSweeps=0,maxDueDelay=0;
   function touch(tile,i=-1){
     if(i>=0){
@@ -21,7 +22,10 @@ export function createGrooveLifetime(size, bytes=new Uint8Array(size*size*4)){
       list[tileCounts[tile]++]=i;
     }
     const due=now+GROOVE_HOLD;
-    if(due<nextDue[tile]){nextDue[tile]=due;active.add(tile);globalDue=Math.min(globalDue,due);}
+    if(due<nextDue[tile]){
+      nextDue[tile]=due;if(!active.has(tile)){active.add(tile);occupancyVersion++;}
+      globalDue=Math.min(globalDue,due);
+    }
   }
   function tileFor(i){return Math.floor(Math.floor(i/size)/TILE)*tilesWide+Math.floor(i%size/TILE);}
   function setByte(k,v){if(bytes[k]===v)return false;bytes[k]=v;return true;}
@@ -111,7 +115,7 @@ export function createGrooveLifetime(size, bytes=new Uint8Array(size*size*4)){
           else j++;
       }
       tileCounts[tile]=count;if(!count)tilePixels[tile]=undefined;
-      nextDue[tile]=due;globalDue=Math.min(globalDue,due);if(due===Infinity)active.delete(tile);else if(maxTiles!==Infinity)processed.push(tile);
+      nextDue[tile]=due;globalDue=Math.min(globalDue,due);if(due===Infinity){if(active.delete(tile))occupancyVersion++;}else if(maxTiles!==Infinity)processed.push(tile);
     }
     // Processed tiles move to the back so late due tiles cannot starve.
     for(const tile of processed){active.delete(tile);active.add(tile);}
@@ -120,8 +124,11 @@ export function createGrooveLifetime(size, bytes=new Uint8Array(size*size*4)){
   }
   function reset(){
     bytes.fill(0);base.fill(0);field.fill(Infinity);rgbTime.fill(-Infinity);wakeTime.fill(-Infinity);
-    nextDue.fill(Infinity);active.clear();tileCounts.fill(0);tilePixels.fill(undefined);now=0;globalDue=Infinity;ageChecks=ageTiles=ageTexels=ageChanges=retiredRgb=retiredWake=maxTilesPerSweep=deferredSweeps=maxDueDelay=0;
+    nextDue.fill(Infinity);active.clear();occupancyVersion++;tileCounts.fill(0);tilePixels.fill(undefined);now=0;globalDue=Infinity;ageChecks=ageTiles=ageTexels=ageChanges=retiredRgb=retiredWake=maxTilesPerSweep=deferredSweeps=maxDueDelay=0;
   }
   return {bytes,field,rgbTime,setTime,stampTrench,stampWake,retire,reset,
+    // Enumerate conservative unexpired blocks; never expose or mutate active storage.
+    visitActiveTiles(visitor){for(const tile of active)visitor(tile);},
+    activeTileVersion:()=>occupancyVersion,
     metrics:()=>({activeTiles:active.size,ageChecks,ageTiles,ageTexels,ageChanges,retiredRgb,retiredWake,maxTilesPerSweep,deferredSweeps,maxDueDelay})};
 }

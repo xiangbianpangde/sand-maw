@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {surfaceDustPlan} from './dust-emission.js';
 import {createGrooveLifetime} from './groove-lifetime.js';
+import {createTerrainVertexCoverage,createTerrainMenuWarmup,TERRAIN_VERTEX_STATIC,TERRAIN_VERTEX_TRACE,TERRAIN_VERTEX_FULL} from './terrain-vertex-coverage.js';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const lerp=(a,b,t)=>a+(b-a)*t;
@@ -12,7 +13,7 @@ function rng(seed){return ()=>{seed=(seed+0x6d2b79f5)|0;let t=Math.imul(seed^(se
  * field. A runtime trench atlas gives sand tracks visual depth/berms without
  * changing physics; the original terrain remains authoritative for contact.
  */
-export function createDesertV3({scene,worldSize=192,terrainHeight}){
+export function createDesertV3({scene,worldSize=192,terrainHeight,vertexSpecialization=true,requireMenuWarmup=false}){
   if(typeof terrainHeight!=='function')throw new Error('V3 desert needs deterministic terrainHeight');
   const group=new THREE.Group();group.name='desert-v3';scene.add(group);
   const trackN=768, span=worldSize+20, half=span/2, inv=trackN/span, bytes=new Uint8Array(trackN*trackN*4);
@@ -23,7 +24,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
   // Up to four shallow pressure fronts, centered on the head and delayed body
   // segments. These are genuine terrain vertex offsets, not a hovering mesh.
   const SWELL_N=4;
-  const swellCenters=Array.from({length:SWELL_N},()=>new THREE.Vector4());
+  const swellCenters=Array.from({length:SWELL_N},()=>new THREE.Vector4(0,0,1,0));
   const swellAxes=Array.from({length:SWELL_N},()=>new THREE.Vector4(1,0,0,0));
   const uniformSwell={value:swellCenters},uniformAxes={value:swellAxes};
   let activeSwells=0,wakeStamps=0,sandBursts=0;
@@ -77,6 +78,10 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
     }
   `;
   const terrainMaterial=new THREE.MeshStandardMaterial({color:0xc9ad88,roughness:.95,metalness:0,vertexColors:false});
+  // Three stable shader variants share exactly the same fragment shader,
+  // physically based material properties and textures. No per-frame program
+  // creation or material allocation; each tile chooses a proven-safe variant.
+  const terrainMaterials=vertexSpecialization?[terrainMaterial.clone(),terrainMaterial.clone(),terrainMaterial]:[terrainMaterial];
   // Actual CC0 Poly Haven aerial_beach_01 PBR maps, local Vite URLs.
   const assetURLs={map:new URL('./assets/pbr/sand-diffuse.jpg',import.meta.url).href,normalMap:new URL('./assets/pbr/sand-normal.png',import.meta.url).href,roughnessMap:new URL('./assets/pbr/sand-rough.jpg',import.meta.url).href};
   const loadedTextures=[]; let assetMapsLoaded=0, disposed=false;
@@ -92,25 +97,38 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
           loaded.colorSpace=key==='map'?THREE.SRGBColorSpace:THREE.NoColorSpace;
           loaded.minFilter=THREE.LinearMipmapLinearFilter;loaded.magFilter=THREE.LinearFilter;
           loaded.generateMipmaps=true;loaded.anisotropy=8;loaded.needsUpdate=true;
-          terrainMaterial[key]=loaded;
-          if(key==='map')terrainMaterial.color.set(0xfff3df);
-          if(key==='normalMap')terrainMaterial.normalScale.set(.30,.30);
-          terrainMaterial.needsUpdate=true;assetMapsLoaded++;
+          for(const material of terrainMaterials){
+            material[key]=loaded;
+            if(key==='map')material.color.set(0xfff3df);
+            if(key==='normalMap')material.normalScale.set(.30,.30);
+            material.needsUpdate=true;
+          }
+          assetMapsLoaded++;
         },undefined,()=>{/* Procedural fallback on failed read */});
         loadedTextures.push(tx);
       }catch{}
     }
   }
 
-  terrainMaterial.onBeforeCompile=shader=>{
+  function installTerrainShader(material,mode){
+    material.onBeforeCompile=shader=>{
     shader.uniforms.tSandTracks=uniformTrack;shader.uniforms.uTrackSpan=uniformSpan;shader.uniforms.uDiveSwells=uniformSwell;shader.uniforms.uDiveAxes=uniformAxes;
-    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vDesertP;varying float vDiveRelief;\n'+trackGLSL)
-      .replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
-        float slopeX=(surfaceH(position.xz+vec2(.29,0.))-surfaceH(position.xz-vec2(.29,0.)))/.58;
-        float slopeZ=(surfaceH(position.xz+vec2(0.,.29))-surfaceH(position.xz-vec2(0.,.29)))/.58;
-        objectNormal=normalize(objectNormal+vec3(-slopeX,0.,-slopeZ));`)
-      .replace('#include <begin_vertex>',`#include <begin_vertex>
-         vDiveRelief=swellH(position.xz);transformed.y+=traceH(position.xz)+vDiveRelief;vDesertP=transformed;`);
+    // A static tile still normalizes its original normal, exactly as the old
+    // zero-slope path. Trace-only tiles retain the original trace stencil and
+    // addition order; full mode keeps the original pressure-front evaluation.
+    const normalSuffix=mode===TERRAIN_VERTEX_STATIC?
+      'objectNormal=normalize(objectNormal+vec3(-0.,0.,-0.));':
+      `float slopeX=(${mode===TERRAIN_VERTEX_TRACE?'traceH':'surfaceH'}(position.xz+vec2(.29,0.))-${mode===TERRAIN_VERTEX_TRACE?'traceH':'surfaceH'}(position.xz-vec2(.29,0.)))/.58;
+        float slopeZ=(${mode===TERRAIN_VERTEX_TRACE?'traceH':'surfaceH'}(position.xz+vec2(0.,.29))-${mode===TERRAIN_VERTEX_TRACE?'traceH':'surfaceH'}(position.xz-vec2(0.,.29)))/.58;
+        objectNormal=normalize(objectNormal+vec3(-slopeX,0.,-slopeZ));`;
+    const heightSuffix=mode===TERRAIN_VERTEX_STATIC?
+      'vDiveRelief=0.;transformed.y+=0.;vDesertP=transformed;':
+      mode===TERRAIN_VERTEX_TRACE?
+      'vDiveRelief=0.;transformed.y+=traceH(position.xz);vDesertP=transformed;':
+      'vDiveRelief=swellH(position.xz);transformed.y+=traceH(position.xz)+vDiveRelief;vDesertP=transformed;';
+    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vDesertP;varying float vDiveRelief;\n'+(mode===TERRAIN_VERTEX_STATIC?'':trackGLSL))
+      .replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>\n'+normalSuffix)
+      .replace('#include <begin_vertex>','#include <begin_vertex>\n'+heightSuffix);
     shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vDesertP;varying float vDiveRelief;\n'+trackGLSL+'\n'+noiseGLSL)
       .replace('#include <color_fragment>',`#include <color_fragment>
         vec2 p=vDesertP.xz;
@@ -139,8 +157,11 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
       `)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.94,.85);')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular*=.64;');
-  };
-  terrainMaterial.customProgramCacheKey=()=> 'sand-v6-physical-submerged-wake';
+    };
+    material.customProgramCacheKey=()=>mode===TERRAIN_VERTEX_FULL?'sand-v6-physical-submerged-wake':'sand-v6-physical-submerged-wake|vertex-mode-'+mode;
+  }
+  if(vertexSpecialization)terrainMaterials.forEach(installTerrainShader);
+  else installTerrainShader(terrainMaterial,TERRAIN_VERTEX_FULL);
   const extent=worldSize+230,N=512;
   const geometry=new THREE.PlaneGeometry(extent,extent,N,N);geometry.rotateX(-Math.PI/2);
   const pos=geometry.attributes.position;
@@ -157,6 +178,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
   // UVs verbatim, then retain the exact PlaneGeometry triangle winding/diagonal.
   // Adjacent tiles share identical seam vertices, not independently rebuilt normals.
   const terrainTiles=[],tileCells=64,tileVertices=tileCells+1;
+  const coverage=vertexSpecialization?createTerrainVertexCoverage({atlasSize:trackN,span,extent,tilesPerAxis:N/tileCells}):null;
   for(let tz=0;tz<N/tileCells;tz++)for(let tx=0;tx<N/tileCells;tx++){
     const tile=new THREE.BufferGeometry();
     for(const name of ['position','normal','uv']){
@@ -176,7 +198,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
     tile.computeBoundingBox();tile.computeBoundingSphere();
     // Vertex shader trenches displace only Y by -.62..+.31; pad conservatively.
     tile.boundingBox.min.y-=1.5;tile.boundingBox.max.y+=4.5;tile.boundingSphere.radius+=4.5;
-    const mesh=new THREE.Mesh(tile,terrainMaterial);mesh.receiveShadow=true;
+    const mesh=new THREE.Mesh(tile,vertexSpecialization&&!requireMenuWarmup?terrainMaterials[TERRAIN_VERTEX_STATIC]:terrainMaterial);mesh.receiveShadow=true;
     mesh.frustumCulled=true;mesh.name='v3-physical-dune-tile-'+tx+'-'+tz;
     group.add(mesh);terrainTiles.push(mesh);
   }
@@ -186,6 +208,65 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
   // once, irrespective of the route's sample count. It prevents per-stamp caps,
   // repeated shoulder embossing and tooth-like intersections.
   const lifetime=createGrooveLifetime(trackN,bytes),{field,rgbTime}=lifetime,tileWide=Math.ceil(trackN/16);
+  // Keep GPU occupancy tied to the texture version. During unflushed idle
+  // aging the previous texture may still contain retired bytes, so don't
+  // disable vertex displacement early. At an upload boundary the lifetime's
+  // conservative active blocks cover every actually nonzero channel.
+  let trackModeVersion=-1,uploadedOccupancyVersion=-1,hadSwells=false;
+  let specializationEnabled=!!coverage&&!requireMenuWarmup,classifiedModes=null,qaSpecializationOverride=false;
+  function assignTerrainVertexModes(){
+    for(let i=0;i<terrainTiles.length;i++){
+      const next=terrainMaterials[specializationEnabled?classifiedModes[i]:TERRAIN_VERTEX_FULL];
+      if(terrainTiles[i].material!==next)terrainTiles[i].material=next;
+    }
+  }
+  // Private same-context A/B control for independent QA. No player setting,
+  // geometry/texture mutation, camera reinitialization or program creation.
+  function setVertexSpecialization(enabled){
+    if(!coverage)return false;
+    qaSpecializationOverride=true;specializationEnabled=!!enabled;
+    assignTerrainVertexModes();
+    return specializationEnabled;
+  }
+  function updateTerrainVertexModes(){
+    if(!coverage)return;
+    let changed=false;
+    if(trackModeVersion!==tracks.version){
+      const version=lifetime.activeTileVersion();
+      // Bytes may change inside an already active block without changing
+      // its conservative support. Re-classify only on membership changes.
+      if(version!==uploadedOccupancyVersion){
+        coverage.refreshUploadedTrace(lifetime.visitActiveTiles);
+        uploadedOccupancyVersion=version;changed=true;
+      }
+      trackModeVersion=tracks.version;
+    }
+    const hasSwells=activeSwells>0;
+    // While any pressure front is live, all tiles already share FULL stock
+    // material. Keep refreshing the uploaded trace occupancy above, but
+    // avoid classifying/switching materials again during the pressure phase.
+    // Reclassify once on entry and once after the LAST active front clears.
+    if(hasSwells===hadSwells&&(hasSwells||!changed))return;
+    hadSwells=hasSwells;
+    classifiedModes=coverage.updateModes(swellCenters,hasSwells);
+    if(specializationEnabled)assignTerrainVertexModes();
+  }
+  // Prepare the existing three vertex programs in the ready/menu after all
+  // PBR maps arrive. Until then production keeps the original FULL material,
+  // including if Start is pressed early or compile is unsupported/fails.
+  // Do not switch on new program variants halfway through gameplay.
+  const vertexWarmup=coverage?createTerrainMenuWarmup(terrainMaterials,()=>{
+    if(requireMenuWarmup&&!qaSpecializationOverride){specializationEnabled=true;assignTerrainVertexModes();}
+  }):null;
+  function prepareVertexVariants(renderer,camera,lighting,ready){
+    if(!vertexWarmup)return false;
+    return vertexWarmup.prepare({ready,assetsReady:assetMapsLoaded===3,disposed,renderer,camera,scene,
+      makeGroup:()=>{const warmGroup=new THREE.Group();for(const material of terrainMaterials){
+        const reference=new THREE.Mesh(terrainTiles[0].geometry,material);
+        reference.receiveShadow=true;warmGroup.add(reference);
+      }return warmGroup;},attach:group=>lighting?.attach?.(group)});
+  }
+  updateTerrainVertexModes();
   const smooth=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
   function stamp(x0,z0,x1,z1,r0,r1){
     const dx=x1-x0,dz=z1-z0,L2=dx*dx+dz*dz;if(L2<.000025)return;
@@ -316,6 +397,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
   function reset(){
     lifetime.reset();trackDirty=false;ageDirty=false;lastAge=-Infinity;trackUploads=ageOnlyUploads=0;tracks.needsUpdate=true;stampLast.clear();wakeLast.clear();stampCount=wakeStamps=sandBursts=activeSwells=0;
     for(const c of swellCenters)c.set(0,0,1,0);
+    if(coverage){coverage.reset();trackModeVersion=-1;uploadedOccupancyVersion=-1;hadSwells=false;updateTerrainVertexModes();}
     lastBurstTime=-1;for(const p of particles)p.life=0;for(const p of sprayPool)p.life=0;sprayHead=activeSpray=0;cloudGeo.instanceCount=0;grainGeo.setDrawRange(0,0);lastElapsed=-1;emitClock=0;updateClock=0;surfaceTick=0;
   }
   function update(state,camera,dt=0){
@@ -399,6 +481,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
       tracks.needsUpdate=true;trackDirty=false;ageDirty=false;lastAge=lastElapsed;
       trackUploads++;if(!stamped)ageOnlyUploads++;
     }
+    updateTerrainVertexModes();
     if(emitClock>=.038 && state.status!=='ready' && (state.elapsed||0)>.12){
       emitClock%=.038;
       const phase=surfaceTick++;
@@ -476,6 +559,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight}){
     cloudGeo.instanceCount=alive.length;for(const k of ['aCenter','aRadius','aAlpha','aSeed'])cloudGeo.attributes[k].needsUpdate=true;
     grainGeo.setDrawRange(0,g);grainGeo.attributes.position.needsUpdate=true;grainGeo.attributes.aOpacity.needsUpdate=true;
   }
-  return {group,update,reset,metrics:()=>({traceStamps:stampCount,wakeStamps,sandBursts,activeSwells,activeSpray,dustBillboards:cloudGeo.instanceCount,assetMapsLoaded,dynamicTrackAtlas:trackN,grooveLifetime:{...lifetime.metrics(),trackUploads,ageOnlyUploads},terrainTriangles:N*N*2,tileCount:terrainTiles.length}),
-    dispose(){disposed=true;for(const tx of loadedTextures)tx.dispose();scene.remove(group);tracks.dispose();terrainMaterial.dispose();for(const tile of terrainTiles)tile.geometry.dispose();cloudMat.dispose();cloudGeo.dispose();quad.dispose();grainMat.dispose();grainGeo.dispose();}};
+  return {group,update,reset,prepareVertexVariants,setVertexSpecialization,
+    metrics:()=>({terrainVertexModes:specializationEnabled?coverage.metrics():{static:0,traceOnly:0,full:terrainTiles.length,classifiedUploads:coverage?.metrics().classifiedUploads||0,pressureFallback:false},terrainVertexWarmup:vertexWarmup?.metrics()??null,traceStamps:stampCount,wakeStamps,sandBursts,activeSwells,activeSpray,dustBillboards:cloudGeo.instanceCount,assetMapsLoaded,dynamicTrackAtlas:trackN,grooveLifetime:{...lifetime.metrics(),trackUploads,ageOnlyUploads},terrainTriangles:N*N*2,tileCount:terrainTiles.length}),
+    dispose(){disposed=true;for(const tx of loadedTextures)tx.dispose();scene.remove(group);tracks.dispose();for(const material of terrainMaterials)material.dispose();for(const tile of terrainTiles)tile.geometry.dispose();cloudMat.dispose();cloudGeo.dispose();quad.dispose();grainMat.dispose();grainGeo.dispose();}};
 }

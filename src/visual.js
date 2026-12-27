@@ -54,7 +54,7 @@ function headGeometry(lite=false){
   ].map(([x,y])=>new THREE.Vector2(x,y)),lite?10:20);g.rotateZ(-Math.PI/2);return g;
 }
 
-export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false}={}) {
+export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true}={}) {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!MOBILE,alpha:false,powerPreference:'high-performance'});
   let quality=MOBILE?'medium':'high',cinematicScale=1;
   const profiler=profile?createFrameProfiler(renderer.getContext()):null;
@@ -1026,7 +1026,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     layoutWormLabels();
     timing?.mark('world');
     if(quality==='high'){
-      if(!desertV3){desertV3=createDesertV3({scene,worldSize:state.worldSize||192,terrainHeight:sandHeight});if(!desertV3.group.parent)scene.add(desertV3.group);}
+      if(!desertV3){desertV3=createDesertV3({scene,worldSize:state.worldSize||192,terrainHeight:sandHeight,vertexSpecialization:terrainVertexSpecialization,requireMenuWarmup:terrainVertexSpecialization});if(!desertV3.group.parent)scene.add(desertV3.group);}
       terrain.visible=false;traceMesh.visible=false;dust.visible=false;
       desertV3.update(state,camera,dt);
       timing?.mark('desert');
@@ -1034,6 +1034,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
       // Standard PBR material hooks are attached once per material, including
       // future spawned worms. Sky, particles and UI remain unaffected.
       cinematicLighting.attach(scene);
+      desertV3.prepareVertexVariants(renderer,camera,cinematicLighting,state.status==='ready');
     }else{terrain.visible=true;traceMesh.visible=true;}
     if(timing){timing.mark('lighting');timing.draw(()=>renderer.render(scene,camera));timing.end();}
     else if(drawFrame)renderer.render(scene,camera);
@@ -1058,6 +1059,14 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     for(const x of[darkMouth,darkMouthUltra,toothMat,foodMat,foodMatUltra,haloMat,rockMat,rockMatUltra,dustMat,sandMaterial,lowSandMaterial,ultraSandMaterial,border?.material,sky.material])x?.dispose();
     cinematicLighting.dispose();renderer.dispose();
   }
+  // Private QA toggle operates on the already rendered state. Attach the
+  // same cinematic hook if a variant has not yet been selected by gameplay.
+  function setTerrainVertexSpecialization(enabled){
+    if(!desertV3)return false;
+    const selected=desertV3.setVertexSpecialization(enabled);
+    cinematicLighting.attach(scene);
+    return selected;
+  }
   resize();
-  return {resize,render,dispose,reset,setViewMode,getVisualMetrics,getViewMode:()=>viewMode,getCamera:()=>camera,cameraHeading:()=>heading,setQuality,setCinematicScale,renderer,scene};
+  return {resize,render,dispose,reset,setViewMode,getVisualMetrics,setTerrainVertexSpecialization,getViewMode:()=>viewMode,getCamera:()=>camera,cameraHeading:()=>heading,setQuality,setCinematicScale,renderer,scene};
 }
