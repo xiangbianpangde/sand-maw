@@ -157,7 +157,15 @@ export function createUI({
   };
   let mode = 'ready', lastState = null;
   const keys = new Set();
-  let aim = { x: 0, z: 0 };
+  let aim = { x: 0, z: 0 }, steeringOwner = 'neutral';
+  // Track physical screen coordinates even while a steering key is held, so
+  // a stationary pointer event (e.g. after a layout change) cannot reclaim aim.
+  let lastMouse = null;
+  const steeringKeys = new Set(['KeyA','KeyD','ArrowLeft','ArrowRight','KeyW','ArrowUp']);
+  const keyboardHeld = () => {
+    for (const code of steeringKeys) if (keys.has(code)) return true;
+    return false;
+  };
   let joy = { x: 0, z: 0, pointer: null };
   let mouseBoost = false, mouseJump = false;
   let jumpPending = false, lastSurgePress = -Infinity;
@@ -173,7 +181,7 @@ export function createUI({
   };
   const setKnob = (dx = 0,dy = 0) => { el.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`; };
   function resetInput() {
-    keys.clear(); aim = {x:0,z:0}; joy = {x:0,z:0,pointer:null}; mouseBoost = mouseJump = false; jumpPending = false; lastSurgePress = -Infinity;
+    keys.clear(); aim = {x:0,z:0}; steeringOwner = 'neutral'; joy = {x:0,z:0,pointer:null}; mouseBoost = mouseJump = false; jumpPending = false; lastSurgePress = -Infinity;
     boostPointers.clear(); divePointers.clear(); driftPointers.clear(); setKnob();
     el.boost.classList.remove('is-held'); el.dive.classList.remove('is-held'); el.drift.classList.remove('is-held'); for(const button of [el.boost,el.dive,el.drift])button.classList.remove('is-active'); el.joystick.classList.remove('is-held');
   }
@@ -251,16 +259,28 @@ export function createUI({
     ev.preventDefault();
     if ((ev.code === 'KeyJ') && !keys.has(ev.code) && !ev.repeat) jumpPending = true;
     keys.add(ev.code);
+    if (steeringKeys.has(ev.code)) steeringOwner = 'keyboard';
   }, {passive:false});
   on(window, 'keyup', ev => keys.delete(ev.code));
   on(window, 'blur', resetInput);
   on(document, 'visibilitychange', () => { if (document.hidden) resetInput(); });
   on(window, 'pointermove', ev => {
-    if (mode !== 'playing' || ev.pointerType !== 'mouse') return;
+    if (ev.pointerType !== 'mouse') return;
+    const moved = lastMouse
+      ? ev.clientX !== lastMouse.x || ev.clientY !== lastMouse.y
+      : Boolean(ev.movementX || ev.movementY);
+    lastMouse = {x:ev.clientX,y:ev.clientY};
+    if (mode !== 'playing' || !moved || keyboardHeld() || joy.pointer !== null) return;
     const rect = canvas?.getBoundingClientRect() || {left:0,top:0,width:innerWidth,height:innerHeight};
     const x = ev.clientX - rect.left - rect.width*.5, z = ev.clientY - rect.top - rect.height*.5;
     aim = Math.hypot(x,z) > 18 ? normalize(x,z) : {x:0,z:0};
+    steeringOwner = 'mouse';
   });
+  // A click may arrive without an earlier move (including menu clicks).
+  // Remember its position, but never grant it steering ownership.
+  on(window, 'pointerdown', ev => {
+    if (ev.pointerType === 'mouse') lastMouse = {x:ev.clientX,y:ev.clientY};
+  }, {capture:true});
   on(canvas, 'pointerdown', ev => {
     if (mode !== 'playing' || ev.pointerType !== 'mouse') return;
     if (ev.button === 0) mouseBoost = true;
@@ -281,14 +301,15 @@ export function createUI({
   }
   on(el.joystick, 'pointerdown', ev => {
     if (mode !== 'playing' || joy.pointer !== null) return;
-    ev.preventDefault(); joy.pointer = ev.pointerId; el.joystick.classList.add('is-held');
+    ev.preventDefault(); joy.pointer = ev.pointerId; steeringOwner = 'touch'; el.joystick.classList.add('is-held');
     try { el.joystick.setPointerCapture(ev.pointerId); } catch {}
     moveJoy(ev);
   }, {passive:false});
   on(el.joystick, 'pointermove', ev => { if (ev.pointerId === joy.pointer) { ev.preventDefault(); moveJoy(ev); } }, {passive:false});
   const releaseJoy = ev => {
     if (ev.pointerId !== joy.pointer) return;
-    joy = {x:0,z:0,pointer:null}; setKnob(); el.joystick.classList.remove('is-held');
+    joy = {x:0,z:0,pointer:null}; steeringOwner = keyboardHeld() ? 'keyboard' : 'neutral';
+    setKnob(); el.joystick.classList.remove('is-held');
   };
   for (const event of ['pointerup','pointercancel','lostpointercapture']) on(el.joystick,event,releaseJoy);
   // Keep release handling at window scope as a fallback for failed pointer capture.
@@ -317,12 +338,17 @@ export function createUI({
     if (mode !== 'playing') return {x:0,z:0,boost:false,jump:false,dive:false,drift:false,steer:0};
     const x = Number(keys.has('KeyD')||keys.has('ArrowRight')) - Number(keys.has('KeyA')||keys.has('ArrowLeft'));
     const z = -Number(keys.has('KeyW')||keys.has('ArrowUp'));
-    const direction = x || z ? normalize(x,z) : joy.pointer !== null ? normalize(joy.x,joy.z) : aim;
+    // An active relative control always outranks mouse aim, even when the
+    // net turn is zero. Releasing it never restores the previous mouse aim.
+    const keyboard = keyboardHeld();
+    const touch = !keyboard && joy.pointer !== null;
+    const direction = keyboard ? normalize(x,z) : touch ? normalize(joy.x,joy.z) :
+      steeringOwner === 'mouse' ? aim : {x:0,z:0};
     const boost = keys.has('Space') || mouseBoost || boostPointers.size>0;
     const jump = jumpPending || keys.has('KeyJ') || mouseJump;
     const dive = keys.has('KeyS') || keys.has('ArrowDown') || divePointers.size>0;
     const drift = keys.has('ShiftLeft') || keys.has('ShiftRight') || driftPointers.size>0;
-    const steer = x ? x : joy.pointer !== null ? joy.x : z ? 0 : undefined;
+    const steer = keyboard ? x : touch ? joy.x : steeringOwner === 'mouse' ? undefined : 0;
     jumpPending=false;
     el.boost.classList.toggle('is-active',boost); el.dive.classList.toggle('is-active',dive); el.drift.classList.toggle('is-active',drift);
     return {x:direction.x,z:direction.z,boost,jump,dive,drift,steer};

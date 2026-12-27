@@ -2,8 +2,10 @@ import './base.css';
 import './ui.css';
 import { createGame, updateGame } from './gameplay.js';
 import { createVisual } from './visual.js';
+import { createCinematicBudget } from './render-budget.js';
 import { createCompat } from './compat.js';
 import { createUI } from './ui.js';
+import { toWorldInput } from './input.js';
 import { terrainHeight, terrainSlope } from './terrain.js';
 
 const canvas = document.getElementById('canvas');
@@ -14,6 +16,7 @@ canvas.after(compatCanvas);
 const loading = document.getElementById('loading');
 const loadingMessage = document.getElementById('loading-message');
 const STEP = 1/60;
+const cinematicBudget=createCinematicBudget();
 const search = new URLSearchParams(window.location.search);
 const seedParam = search.get('seed');
 const seed = seedParam != null && Number.isFinite(Number(seedParam)) ? Number(seedParam) >>> 0 : undefined;
@@ -87,7 +90,7 @@ function setQuality(next){
     if(switchRenderer)visual.reset?.();
     visual.setQuality?.(next);
   }
-  quality=next;readySettled=false;readyRenders=0;qualityLastChange=performance.now();frames=[];cpuSamples=[];visualDirty=true;
+  quality=next;cinematicBudget.reset();visual.setCinematicScale?.(1);readySettled=false;readyRenders=0;qualityLastChange=performance.now();frames=[];cpuSamples=[];visualDirty=true;
   visual.resize?.();
   labelQuality();syncView();
 }
@@ -98,17 +101,20 @@ function cycleQuality(){
   setQuality(next);
 }
 function begin(){
+  cinematicBudget.clearSamples();
   if(game.status==='ready')game.status='playing';
   else if(game.status==='dead'||game.status==='won'){ restart();return; }
   paused=false; accumulator=0; lastTime=0; frames=[]; overallFrames=[];cpuSamples=[];syncMode(true);
 }
 function restart(){
+  cinematicBudget.clearSamples();
   game=createGame(seed===undefined?{}:{seed});telemetry=newTelemetry();
   game.status='playing';paused=false;accumulator=0;lastTime=0;frames=[];overallFrames=[];cpuSamples=[];
   visual?.reset?.();syncView();visualDirty=true;
   syncMode(true);
 }
 function pause(){
+  cinematicBudget.clearSamples();
   if(game.status!=='playing')return;
   paused=true;accumulator=0;lastTime=0;syncMode(true);
 }
@@ -117,16 +123,7 @@ function resume(){
   paused=false;accumulator=0;lastTime=0;syncMode(true);
 }
 function readWorldInput(){
-  const raw=ui?.readInput?.()||{};
-  const x=Number.isFinite(raw.x)?raw.x:0,z=Number.isFinite(raw.z)?raw.z:0;
-  const length=Math.hypot(x,z),heading=(visual?.cameraHeading?.()??game.player.angle)||0;
-  const c=Math.cos(heading),s=Math.sin(heading),denom=Math.max(1,length);
-  // Steering buttons and the touch stick are relative to the rider, not to
-  // the delayed cinematic camera. Mouse aiming is optional world-direction input.
-  const relative=Number.isFinite(raw.steer);
-  return {x:relative?0:(-z*c-x*s)/denom,z:relative?0:(-z*s+x*c)/denom,
-    steer:relative?Math.max(-1,Math.min(1,raw.steer)):undefined,
-    boost:!!raw.boost&&!raw.dive,jump:!!raw.jump,dive:!!raw.dive,drift:!!raw.drift&&!raw.dive};
+  return toWorldInput(ui?.readInput?.()||{}, (visual?.cameraHeading?.()??game.player.angle)||0);
 }
 function fail(error){
   fatal=String(error?.message??error);
@@ -162,7 +159,7 @@ function performanceMetrics(){
     renderedFrames:frameCount,hitches250ms:sorted.filter(x=>x>=250).length,
     overallFps:overallFrames.length?1000/average(overallFrames):0,
     cpuPhaseP95ms:{sample:cpuSamples.length,simulation:p95('sim'),renderSubmission:p95('render'),ui:p95('ui')},
-    quality,qualityPreference,viewMode,renderMode:quality==='compat'?'canvas2d':'webgl3d',
+    quality,qualityPreference,viewMode,cinematicScale:quality==='high'?cinematicBudget.scale():null,renderMode:quality==='compat'?'canvas2d':'webgl3d',
     renderer:rendererName,softwareWebGL,
     drawCalls:visual?.renderer?.info?.render?.calls??null,triangles:visual?.renderer?.info?.render?.triangles??null,
     pixelRatio:visual?.renderer?.getPixelRatio?.()??(compatCanvas.clientWidth?compatCanvas.width/compatCanvas.clientWidth:null)
@@ -208,6 +205,7 @@ function qaData(now){
 }
 function animate(now){
   if(fatal)return;
+  const hadPreviousFrame=!!lastTime;
   const wallDt=lastTime?(now-lastTime)/1000:STEP;
   lastTime=now;
   if(wallDt>0&&!document.hidden&&(mode()==='playing'||mode()==='ready')){
@@ -216,6 +214,10 @@ function animate(now){
   }
   const dt=Math.min(.5,Math.max(0,wallDt));
   try{
+    if(hadPreviousFrame&&!document.hidden&&mode()==='playing'&&quality==='high'&&cinematicBudget.sample(wallDt*1000,now)){
+      visual.setCinematicScale?.(cinematicBudget.scale());
+      frames=[];cpuSamples=[];
+    }
     const cpuStart=performance.now();
     const events=[];
     if(!paused&&game.status==='playing'){
