@@ -118,7 +118,7 @@ function panel(side,back=true){
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(UV,2));g.setIndex(I);g.computeVertexNormals();return g;
 }
 
-export function createRiderV3(){
+export function createRiderV3({indexedGeometry=true}={}){
   const group=new THREE.Group();group.name='Original desert rider v3';
   const texturesA=texturePack('cloth'),texturesB=texturePack('leather',384);
   const cloth=new THREE.MeshStandardMaterial({name:'Weathered woven cloth',color:0xffffff,vertexColors:true,...texturesA,normalScale:new THREE.Vector2(.72,.72),roughness:.94,metalness:0,side:THREE.DoubleSide,emissive:0x817261,emissiveIntensity:.070});
@@ -161,8 +161,19 @@ export function createRiderV3(){
   }
   const fixed=newPart('body & boots'),upper=newPart('coat tails',[0,.57,0]),arms=[],legs=[],tails=[];
   function collect(target,g,material,color,position=[0,0,0],scale=[1,1,1],quaternion=null,worldY=0){
-    if(g.index){const ng=g.toNonIndexed();g.dispose();g=ng;}
+    // Keep the original indexed topology for already-normalized geometry.
+    // Expanding each triangle here disabled the GPU post-transform cache in
+    // both the visible rider pass and the shadow pass. Preserve triangle
+    // order, seams and all vertex attributes; only nonindexed primitives
+    // need an identity index for mergeGeometries.
+    if(g.index&&(!indexedGeometry||!g.attributes.normal)){const ng=g.toNonIndexed();g.dispose();g=ng;}
     if(!g.attributes.normal)g.computeVertexNormals();
+    if(indexedGeometry&&!g.index){
+      const count=g.attributes.position.count;
+      const index=new (count<=65536?Uint16Array:Uint32Array)(count);
+      for(let i=0;i<count;i++)index[i]=i;
+      g.setIndex(new THREE.BufferAttribute(index,1));
+    }
     if(!g.attributes.uv){const uv=new Float32Array(g.attributes.position.count*2);for(let i=0;i<g.attributes.position.count;i++){uv[i*2]=g.attributes.position.getZ(i)*3;uv[i*2+1]=g.attributes.position.getY(i)*3;}g.setAttribute('uv',new THREE.BufferAttribute(uv,2));}
     g.applyMatrix4(new THREE.Matrix4().compose(V(...position),quaternion||new THREE.Quaternion(),V(...scale)));
     const p=g.attributes.position,c=new THREE.Color(color),cs=new Float32Array(p.count*3);
