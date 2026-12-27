@@ -91,7 +91,7 @@ We're looking for reports on diving and emerging, movement and collision, sand e
 ## 自动迭代（维护者） / Fresh-session development
 
 `roadmap.md` 是经确认的任务清单；`progress.md` 是测试和验收证据日志。
-每轮新 Codex 会话读取两份文件，只领取首个未完成任务，完成改动、测试、构建和对应验收后更新两份文件。独立运行器再次执行测试与构建。失败或阻塞时停止，任务不勾选，候选改动留待审查；不自动提交、推送或部署。
+每轮新 Codex 会话读取两份文件，只领取首个未完成任务，完成改动、测试、构建和对应验收后在 progress.md 追加 CANDIDATE 证据，不修改 roadmap.md。只有独立运行器再次执行测试与构建均成功后，才能将证据改为 PASS 并勾选任务。失败或阻塞时停止，任务不勾选，候选改动留待审查；不自动提交、推送或部署。
 
 在 Linux/macOS 或 Windows WSL 的本地 Git 克隆中安装 Node.js/npm、Python 3.10+ 和 Codex CLI（已登录）。首次运行：
 
@@ -102,6 +102,8 @@ python3 scripts/iterate.py --max-sessions 3
 ```
 
 默认最多 3 个全新非交互会话，每个最多 15 分钟；无待办、无实现变更、测试失败、验收证据不足或会话异常均停止。可调 `--max-sessions`（1–20）和 `--timeout`（秒）。使用 `codex exec --ephemeral --sandbox workspace-write`，不恢复旧聊天。真实 CLI 会消耗账号对应的 Codex 用量。视觉验收无法完成时须标记 BLOCKED，不以构建成功替代真实试玩。运行前确保没有其他代理在同一工作目录并行修改；维护者复核后才发布。
+
+每轮启动子进程前，运行器在 Git 内部路径写入持久回合日志（Issue #6）。若上轮被强制中止，下次运行先获得锁，再恢复未验证的勾选、记录 BLOCKED 并退出（非零退出码），即使路线图看起来已全部完成；不会启动新会话。候选源码不回滚，候选文档保存在 Git 内部的 `sand-maw-round-*.review.json` 中（可用 `git rev-parse --git-path <文件名>` 定位）。维护者检查这些证据及工作区，确认无遗留子进程后再重试；`--dry-run` 只报告待恢复状态，不修改文件。
 
 仅测试循环控制、不消耗模型会话：
 
