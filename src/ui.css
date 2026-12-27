@@ -373,3 +373,47 @@
  .sm-action b {font-size:8px;}
  .sm-action small {font-size:6px;}
 }
+
+/* Issue #9: keep text inside narrow-screen controls without reducing the
+   cinematic render or changing input targets. Wrap prose, not button labels. */
+.sm-seg {display:inline-block;max-width:100%;white-space:nowrap;}
+.sm-seg:not(:last-child)::after {content:" · ";margin-inline:.2em;}
+.sm-menu-foot>span {max-width:100%;text-align:center;}
+.sm-menu-copy,.sm-menu-foot {overflow-wrap:anywhere;text-wrap:balance;}
+.sm-stage {flex-wrap:wrap;}
+.sm-stage-dot {flex:0 0 5px;}
+.sm-stage>span[data-sm="stage"] {min-width:0;overflow-wrap:anywhere;}
+.sm-protection {flex:0 0 auto;}
+.sm-toast {max-width:calc(100% - 24px);width:max-content;text-align:center;white-space:normal;overflow-wrap:anywhere;}
+.sm-brand {min-width:0;}
+.sm-view-btn>kbd {position:static;flex:0 0 auto;}
+@media (pointer:coarse),(max-width:780px),(orientation:landscape) and (max-height:470px) {
+ .sm-key-hint {display:none;}
+ .sm-brand-line {white-space:normal;overflow-wrap:anywhere;flex-wrap:wrap;}
+ .sm-brand-line i,.sm-top-actions {flex:none;}
+ .sm-top {gap:6px;}
+ .sm-meta {flex-wrap:wrap;}
+ .sm-top-actions .sm-quality {white-space:normal;overflow-wrap:anywhere;}
+ .sm-vital-main {grid-template-columns:repeat(2,minmax(0,1fr));}
+ .sm-vital-main>div {min-width:0;}
+ .sm-vital-main .sm-eyebrow,.sm-vital-main strong {white-space:normal;overflow-wrap:anywhere;}
+ .sm-energy-line {flex-wrap:wrap;}
+ .sm-action b,.sm-action small {white-space:nowrap;text-align:center;}
+ .sm-boost small {max-width:100%;white-space:nowrap;}
+ .sm-joystick>span {white-space:nowrap;width:max-content;}
+ .sm-view-strip {max-width:calc(100% - 28px);flex-wrap:wrap;}
+ .sm-view-btn {white-space:nowrap;flex:none;}
+ .sm-view-btn>kbd {display:none;}
+ .sm-rank-head {gap:2px;}
+ .sm-rank-head span:last-child {white-space:normal;overflow-wrap:anywhere;min-width:0;}
+ .sm-quality-menu>span {min-width:0;overflow-wrap:anywhere;}
+ .sm-quality-menu-btn {flex:none;}
+}
+
+/* Long end-game values must wrap within their grid track on every viewport,
+   including the desktop HUD. Preserve the complete value instead of clipping. */
+.sm-vital-main {grid-template-columns:repeat(2,minmax(0,1fr));}
+.sm-menu-result {grid-template-columns:repeat(3,minmax(0,1fr));}
+.sm-vital-main>div,.sm-menu-result>div {min-width:0;}
+.sm-vital-main strong,.sm-menu-result b {min-width:0;white-space:normal;overflow-wrap:anywhere;}
+.sm-vital-main .sm-eyebrow {min-width:0;white-space:normal;overflow-wrap:anywhere;}

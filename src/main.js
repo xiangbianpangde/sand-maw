@@ -7,6 +7,7 @@ import { createCompat } from './compat.js';
 import { createUI } from './ui.js';
 import { toWorldInput } from './input.js';
 import { terrainHeight, terrainSlope } from './terrain.js';
+import { resolveQualityPreference, saveQualityPreference } from './prefs.js';
 
 const canvas = document.getElementById('canvas');
 const compatCanvas = document.createElement('canvas');
@@ -29,8 +30,7 @@ const mobile = window.innerWidth < 760 || window.matchMedia?.('(pointer: coarse)
 const qaRequested = search.get('qa') === '1';
 const profileRequested=qaRequested&&search.get('profile')==='1';
 let lastQA = -1000;
-const requestedQuality=search.get('quality');
-let qualityPreference=search.get('compat')==='1'?'compat':(['high','medium','low','ultra','compat'].includes(requestedQuality)?requestedQuality:'high'), quality='high', qualityLastChange=0, rendererName='unknown', softwareWebGL=false;
+let qualityPreference=resolveQualityPreference(search), quality='high', qualityLastChange=0, rendererName='unknown', softwareWebGL=false;
 const QUALITIES=['high','medium','ultra','compat'];
 const QUALITY_TEXT={high:'电影3D',medium:'标准3D',low:'低画质3D',ultra:'流畅3D',compat:'兼容2D'};
 function newTelemetry(){return {takeoffs:0,landings:0,maxJumpHeight:0,maxDriftDeg:0,maxDiveDepth:0,diveEntries:0,diveExits:0,minGround:null,maxGround:null,maxSlope:0,recentEvents:[]};}
@@ -100,6 +100,7 @@ function cycleQuality(){
   const idx=QUALITIES.indexOf(qualityPreference);
   qualityPreference=QUALITIES[(idx+1)%QUALITIES.length];
   const next=qualityPreference==='auto'?('high'):qualityPreference;
+  saveQualityPreference(qualityPreference);
   setQuality(next);
 }
 function begin(){
