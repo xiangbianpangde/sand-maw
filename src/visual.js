@@ -4,6 +4,7 @@ import {createFrameProfiler} from './frame-profiler.js';
 import {createRiderV3} from './rider-v3.js';
 import {installRiderReadability} from './rider-readability.js';
 import {createWormV3} from './worm-v3.js';
+import {createMawCollarGeometry,mawHideUV} from './worm-mouth.js';
 import {createDesertV3} from './desert-v3.js';
 import {CINEMA_SUN,CINEMA_FOG,createCinematicLighting,centerSunShadow} from './cinematic-lighting.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -35,7 +36,7 @@ function shellGeometry(lite=false) {
   const g=new THREE.LatheGeometry(source.map(([x,y])=>new THREE.Vector2(x,y)),lite?6:12);
   g.rotateZ(-Math.PI/2); return g;
 }
-function cinematicHeadGeometry(){
+export function cinematicHeadGeometry(){
   const profile=[[0,-1.0],[.45,-.93],[.80,-.64],[.99,-.20],[1.03,.17],[.97,.48],[.91,.69],[.80,.79],[.66,.80]];
   const pts=[];
   for(let i=0;i<profile.length-1;i++){
@@ -44,8 +45,8 @@ function cinematicHeadGeometry(){
   }
   pts.push(new THREE.Vector2(...profile[profile.length-1]));
   const g=new THREE.LatheGeometry(pts,64);g.rotateZ(-Math.PI/2);
-  const p=g.attributes.position,c=new Float32Array(p.count*3);
-  for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),a=Math.atan2(z,y),f=1+.036*Math.sin(a*27+x*9)+.018*Math.sin(a*46-x*19);p.setY(i,y*f);p.setZ(i,z*f);const shade=.91+.06*Math.sin(x*20+a*6);c[i*3]=shade;c[i*3+1]=shade*.98;c[i*3+2]=shade*.94;}
+  const p=g.attributes.position,uv=g.attributes.uv,c=new Float32Array(p.count*3);
+  for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),a=Math.atan2(z,y),f=1+.036*Math.sin(a*27+x*9)+.018*Math.sin(a*46-x*19);p.setY(i,y*f);p.setZ(i,z*f);uv.setXY(i,...mawHideUV(x,uv.getX(i)));const shade=.91+.06*Math.sin(x*20+a*6);c[i*3]=shade;c[i*3+1]=shade*.98;c[i*3+2]=shade*.94;}
   g.setAttribute('color',new THREE.BufferAttribute(c,3));g.computeVertexNormals();return g;
 }
 function headGeometry(lite=false){
@@ -363,6 +364,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
   }
   const armorGeo=shellGeometry(), headGeo=headGeometry(), headGeoV3=cinematicHeadGeometry(), armorGeoLite=shellGeometry(true), headGeoLite=headGeometry(true);
   const rimGeo=new THREE.TorusGeometry(.79,.16,8,24);rimGeo.rotateY(Math.PI/2);
+  const rimGeoV3=createMawCollarGeometry();
   const rimGeoLite=new THREE.TorusGeometry(.79,.16,5,12);rimGeoLite.rotateY(Math.PI/2);
   const innerGeo=new THREE.CircleGeometry(.657,24);innerGeo.rotateY(Math.PI/2);
   const toothGeo=new THREE.ConeGeometry(.086,.31,4); // stylized ivory mouth plates
@@ -649,7 +651,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     const labelMat=new THREE.SpriteMaterial({map:labelTex,transparent:true,depthWrite:false,opacity:.8});
     const label=new THREE.Sprite(labelMat);label.scale.set(3.0,.75,1);label.visible=false;scene.add(label);
     const labelData={label,labelTex,labelMat,labelCtx,labelText:''};
-    return {segs,head,shell,mat,rimMat,track,trackG,trackM,a,rim,teeth,base,own,marker,markerMat,tube,...labelData};
+    return {segs,head,shell,mat,rimMat,track,trackG,trackM,a,rim,mouth,teeth,base,own,marker,markerMat,tube,...labelData};
   }
   const q=new THREE.Quaternion(), along=new THREE.Vector3(), m=new THREE.Matrix4(),
     scale=new THREE.Vector3(), pos=new THREE.Vector3();
@@ -702,6 +704,9 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     const mouthScale=attack?1.15:1;
     vis.rim.scale.set(1,mouthScale,mouthScale);
     vis.teeth.scale.set(1,mouthScale,mouthScale);
+    // The rolled HIGH aperture and its recessed shadow stay joined when
+    // the original attack animation widens the mouth. Legacy tiers unchanged.
+    vis.mouth.scale.set(1,quality==='high'?mouthScale:1,quality==='high'?mouthScale:1);
     if(quality==='high'){
       vis.rimMat.color.set(vis.own?0x765448:0x61483a);
       vis.rimMat.emissive.set(0x1b1009);
@@ -1021,10 +1026,10 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
         if(!fine){fine=createWormV3(w,{quality,own:w.id===player?.id});wormsV3.set(id,fine);scene.add(fine.group);}
         fine.group.visible=true;fine.update(w,sandHeight,dt,adaptiveHigh&&player?Math.hypot(w.x-player.x,w.z-player.z):0);
         if(a.own&&rider.visible&&riderV3)riderV3.anchorToWorm(fine.mesh);
-        if(fine.mesh?.material)a.shell.material=fine.mesh.material;a.shell.geometry=headGeoV3;
+        if(fine.mesh?.material){a.shell.material=fine.mesh.material;a.rim.material=fine.mesh.material;a.rim.receiveShadow=true;}a.shell.geometry=headGeoV3;a.rim.geometry=rimGeoV3;
         if(a.tube)a.tube.mesh.visible=false;a.segs.visible=false;
       }else if(wormsV3.has(id))wormsV3.get(id).group.visible=false;
-      if(quality!=='high'){a.shell.material=a.mat;a.shell.geometry=quality==='ultra'?headGeoLite:headGeo;}
+      if(quality!=='high'){a.shell.material=a.mat;a.shell.geometry=quality==='ultra'?headGeoLite:headGeo;a.rim.material=a.rimMat;a.rim.receiveShadow=false;a.rim.geometry=quality==='ultra'?rimGeoLite:rimGeo;}
 
     }
     for(const [id,a] of wormVisuals){
@@ -1071,7 +1076,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     clearOuterErg();reset();riderV3?.dispose?.();wakeGeo.dispose();wakeUltraMat.dispose();traceG.dispose();traceMat.dispose();traceMatFine.dispose();skinTex.dispose();sandLiteTex.dispose();clothTex.dispose();heroClothGeometry.dispose();heroMetalGeometry.dispose();detailedClothMat.dispose();detailedMetalMat.dispose();
     for(const g of riderGeos)g.dispose();for(const m of [cloth,hoodMat,scarfMat,steel,capeMat])m.dispose();
     foodMesh.dispose();halos.dispose();rocks?.dispose();
-    for(const x of[armorGeo,headGeo,headGeoV3,armorGeoLite,headGeoLite,rimGeo,rimGeoLite,innerGeo,toothGeo,markGeo,foodGeo,haloGeo,rockGeo,dustGeo,terrain?.geometry,border?.geometry,sky.geometry])x?.dispose();
+    for(const x of[armorGeo,headGeo,headGeoV3,armorGeoLite,headGeoLite,rimGeo,rimGeoV3,rimGeoLite,innerGeo,toothGeo,markGeo,foodGeo,haloGeo,rockGeo,dustGeo,terrain?.geometry,border?.geometry,sky.geometry])x?.dispose();
     for(const x of[darkMouth,darkMouthUltra,toothMat,foodMat,foodMatUltra,haloMat,rockMat,rockMatUltra,dustMat,sandMaterial,lowSandMaterial,ultraSandMaterial,border?.material,sky.material])x?.dispose();
     cinematicLighting.dispose();renderer.dispose();
   }
