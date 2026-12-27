@@ -514,7 +514,162 @@ export function solveInertialRiderElbow(shoulder,elbow,grip,pole=0){
   const out=V(0,0,0),scratch={axis:V(0,0,0),pole:V(0,0,0),a:V(0,0,0),b:V(0,0,0)};
   return solveInertialElbow(shoulder,elbow,grip,pole,out,scratch)?out:null;
 }
-export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel=true,tailoredApparel=true,reactiveInertia=true}={}){
+// SM061 R3: a physically bounded, continuous positive-Y clearance relief on
+// the actual knee/trouser loft. No combinatorial pole choice, no boot tilt,
+// no arbitrary contact movement. The canonical original hip and cuff rings
+// are pinned; the signed top-triangle deficit is measured in the living shell.
+const KNEE_RELIEF_MAX=.14, KNEE_RISE=.80, KNEE_RELEASE=.65, JACOBIAN_MIN=.44;
+export function kneeReliefEnvelope(t){
+  // Smooth long shoulders, broad knee plateau, exact endpoint pinning.
+  if(t<=.035||t>=.965)return {w:0,dw:0};
+  let x=0,sign=1,d=1;
+  if(t<.43){d=.43-.035;x=(t-.035)/d;}
+  else if(t>.58){d=.965-.58;x=(.965-t)/d;sign=-1;}
+  else return {w:1,dw:0};
+  return {w:x*x*(3-2*x),dw:sign*6*x*(1-x)/d};
+}
+export function advanceKneeRelief(previous,target,dt){
+  if(!Number.isFinite(dt)||dt<0||dt>.36)return target;
+  if(dt<=1e-7)return previous;
+  return previous+clamp(target-previous,-KNEE_RELEASE*dt,KNEE_RISE*dt);
+}
+function setupKneeRelief(data){
+  const {leg,hip,sole,legPts,kneeX,kneeY,side}=data;
+  const knee=V(kneeX-hip.x,kneeY-hip.y,side*.351-hip.z),
+    ankle=V(-.199-hip.x,.084-hip.y,side*.407-hip.z),cuff=ankle.clone().sub(sole.clone().sub(hip));
+  const curve=new THREE.CatmullRomCurve3(legPts.map(p=>V(...p).sub(hip)),false,'centripetal'),
+    length=curve.getLength(),rows=58,stations=Array.from({length:rows+1},(_,i)=>curve.getPointAt(i/rows)),
+    tangents=Array.from({length:rows+1},(_,i)=>curve.getTangentAt(i/rows).normalize());
+  const meshes=[],probeCells=new Map(),gradSteps=[],q=V(0,0,0),a=V(0,0,0),b=V(0,0,0),axis=V(0,0,0),tan=V(0,0,0);
+  // Project the small seam and leather pad to the same material station as
+  // the loft rather than applying a discontinuous independently animated pad.
+  function station(p){
+    let best=Infinity,t=0;
+    for(let k=0;k<rows;k++){
+      a.copy(stations[k]);axis.copy(stations[k+1]).sub(a);
+      const f=clamp(b.copy(p).sub(a).dot(axis)/Math.max(1e-9,axis.lengthSq()),0,1),dist=q.copy(a).addScaledVector(axis,f).distanceToSquared(p);
+      if(dist<best){best=dist;t=(k+f)/rows;}
+    }
+    return t;
+  }
+  const kneeT=station(knee),kneeWeight=kneeReliefEnvelope(kneeT).w;
+  for(const mesh of leg.children)if(mesh.isMesh){
+    const g=mesh.geometry,pa=g.attributes.position,na=g.attributes.normal,uv=g.attributes.uv,
+      P=pa.array.slice(),N=na.array.slice(),W=new Float32Array(pa.count),G=new Float32Array(pa.count*3),
+      baseBox=g.boundingBox.clone(),baseSphere=g.boundingSphere.clone(),
+      loftCount=mesh.name.endsWith(' cloth')?(g.index?(rows+1)*31:rows*30*6):0;
+    for(let i=0;i<pa.count;i++){
+      const j=i*3,p=q.fromArray(P,j);
+      // station() uses q as scratch, so pass an independent stable point.
+      const t=i<loftCount?uv.getY(i):station(V(...p.toArray())),profile=kneeReliefEnvelope(t),r=clamp(t*rows,0,rows),ri=Math.min(rows-1,Math.floor(r));
+      tan.copy(tangents[ri]).lerp(tangents[ri+1],r-ri).normalize().multiplyScalar(profile.dw/length);
+      W[i]=profile.w;tan.toArray(G,j);
+      if(profile.w>.16){
+        p.fromArray(P,j);const key=Math.floor(p.x/.068)+','+Math.floor(p.y/.068)+','+Math.floor(p.z/.068),old=probeCells.get(key);
+        if(!old||p.y<old.p.y)probeCells.set(key,{p:p.clone(),w:profile.w});
+      }
+    }
+    pa.setUsage(THREE.DynamicDrawUsage);na.setUsage(THREE.DynamicDrawUsage);
+    meshes.push({g,pa,na,P,N,W,G,baseBox,baseSphere});
+  }
+  // Sample the actual tangent envelope densely once; the per-pose Jacobian
+  // safety cap requires only these 117 cheap dot products, not a vertex rescan.
+  for(let i=0;i<=116;i++){
+    const t=i/116,r=t*rows,ri=Math.min(rows-1,Math.floor(r));
+    gradSteps.push(tangents[ri].clone().lerp(tangents[ri+1],r-ri).normalize().multiplyScalar(kneeReliefEnvelope(t).dw/length));
+  }
+  const probes=[...probeCells.values()];
+  data.relief={knee,ankle,cuff,kneeWeight,l1:knee.length(),l2:knee.distanceTo(ankle),meshes,probes,gradSteps,
+    gaps:new Float64Array(probes.length),world:V(0,0,0),up:V(0,0,0),disp:V(0,0,0),temp:V(0,0,0),inverse:new THREE.Matrix4(),
+    time:0,lastTime:null,lift:0,active:false,lastDx:0,lastDy:0,lastDz:0,metrics:{active:false,bootChanged:false,kneeShift:0,ankleError:0}};
+}
+function reliefLengths(c,scale,dy){
+  const k=c.temp.copy(c.knee).addScaledVector(c.up,dy*c.kneeWeight);
+  return [k.length()*scale,k.distanceTo(c.ankle)*scale];
+}
+function reliefLegBounds(c,scale,cap){
+  // The old uniformly scaled leg is retained as a baseline. Only a bounded
+  // change in either link length is allowed around that actual pose. This is
+  // an honest corrective deformation, not an exact-length two-bone IK solve.
+  const lo=Math.max(.60,scale-.125),hi=Math.min(1.40,scale+.175);
+  const ok=v=>{const [u,l]=reliefLengths(c,scale,v);return u/c.l1>=lo-1e-7&&u/c.l1<=hi+1e-7&&l/c.l2>=lo-1e-7&&l/c.l2<=hi+1e-7;};
+  if(ok(cap))return {cap,lo,hi};
+  let a=0,b=cap;for(let i=0;i<9;i++){const m=(a+b)*.5;if(ok(m))a=m;else b=m;}
+  return {cap:a,lo,hi};
+}
+function commitKneeRelief(c,lift){
+  const enabled=lift>1e-7;
+  if(!enabled&&!c.active)return;
+  const D=c.disp.copy(c.up).multiplyScalar(lift),dx=D.x,dy=D.y,dz=D.z;
+  if(c.active===enabled&&dx===c.lastDx&&dy===c.lastDy&&dz===c.lastDz)return;
+  c.lastDx=dx;c.lastDy=dy;c.lastDz=dz;
+  for(const {g,pa,na,P,N,W,G,baseBox,baseSphere} of c.meshes){
+    const out=pa.array,norm=na.array;
+    if(enabled){
+      for(let i=0;i<W.length;i++){
+        const j=i*3,w=W[i];out[j]=P[j]+dx*w;out[j+1]=P[j+1]+dy*w;out[j+2]=P[j+2]+dz*w;
+        // Rank-one deformation Jacobian I + displacement*gradient^T;
+        // inverse-transpose rotates the existing cloth normals continually.
+        const gx=G[j],gy=G[j+1],gz=G[j+2],nx=N[j],ny=N[j+1],nz=N[j+2];
+        if(w===0&&gx===0&&gy===0&&gz===0){norm[j]=nx;norm[j+1]=ny;norm[j+2]=nz;continue;}
+        const k=(dx*nx+dy*ny+dz*nz)/Math.max(.40,1+dx*gx+dy*gy+dz*gz),
+          x=nx-k*gx,y=ny-k*gy,z=nz-k*gz,inv=1/Math.max(1e-8,Math.sqrt(x*x+y*y+z*z));
+        norm[j]=x*inv;norm[j+1]=y*inv;norm[j+2]=z*inv;
+      }
+      // Convex displacement envelope: conservative bounds with no extra
+      // full geometry scans. This does not add meshes or change indices.
+      g.boundingBox.min.copy(baseBox.min).add(c.temp.set(Math.min(0,dx),Math.min(0,dy),Math.min(0,dz)));
+      g.boundingBox.max.copy(baseBox.max).add(c.temp.set(Math.max(0,dx),Math.max(0,dy),Math.max(0,dz)));
+      // Float32 vertex rounding can exceed the double-precision analytic
+      // box at its exact extreme by tiny fractions of a millimetre. Keep a
+      // conservative 2 micrometre culling margin, not a test tolerance.
+      g.boundingBox.expandByScalar(.000002);
+      g.boundingSphere.center.copy(baseSphere.center).addScaledVector(D,.5);
+      g.boundingSphere.radius=baseSphere.radius+D.length()*.5+.000002;
+    }else{out.set(P);norm.set(N);g.boundingBox.copy(baseBox);g.boundingSphere.copy(baseSphere);}
+    pa.needsUpdate=na.needsUpdate=true;
+  }
+  c.active=enabled;
+}
+function refitKneeRelief(data,sample,contact){
+  const {leg,boot,rest}=data,c=data.relief,scale=leg.scale.x;
+  if(!contact){
+    c.lift=0;c.lastTime=null;commitKneeRelief(c,0);
+    c.metrics={active:false,bootChanged:false,kneeShift:0,ankleError:0};return;
+  }
+  leg.updateWorldMatrix(true,false);
+  // Inverse linear transform of world +Y converts a metre of vertical
+  // relief into leg-local displacement with *zero* world X/Z motion.
+  c.inverse.copy(leg.matrixWorld).invert();
+  const e=c.inverse.elements;c.up.set(e[4],e[5],e[6]);
+  let target=0,worst=Infinity,below=0,support=0,negativeGrad=0;
+  for(const grad of c.gradSteps)negativeGrad=Math.min(negativeGrad,c.up.dot(grad));
+  const jacCap=negativeGrad<0?(1-JACOBIAN_MIN)/-negativeGrad:KNEE_RELIEF_MAX,
+    bounds=reliefLegBounds(c,scale,Math.min(KNEE_RELIEF_MAX,jacCap));
+  // One true geometry sample per sparse original support vertex; because
+  // the displacement is strictly world +Y, no pole search or repeated ray
+  // sampling is needed. No new material penetration is deliberately created.
+  for(let i=0;i<c.probes.length;i++){
+    const probe=c.probes[i];c.world.copy(probe.p).applyMatrix4(leg.matrixWorld);const y=sample(c.world.x,c.world.z);
+    const gap=y===null?Infinity:c.world.y-y;c.gaps[i]=gap;if(!Number.isFinite(gap))continue;
+    support++;worst=Math.min(worst,gap);if(gap<-.02)below++;
+    if(gap<-.012)target=Math.max(target,(-gap+.003)/probe.w);
+  }
+  target=Math.min(target,bounds.cap);
+  const dt=c.lastTime===null?Infinity:c.time-c.lastTime;
+  const lift=clamp(advanceKneeRelief(c.lift,target,dt),0,bounds.cap);
+  c.lastTime=c.time;c.lift=lift;commitKneeRelief(c,lift);
+  let afterWorst=Infinity,afterBelow=0;
+  for(let i=0;i<c.probes.length;i++){const q=c.gaps[i]+c.probes[i].w*lift;afterWorst=Math.min(afterWorst,q);if(q<-.02)afterBelow++;}
+  const [upperLength,lowerLength]=reliefLengths(c,scale,lift),
+    ankleError=c.temp.copy(c.cuff).multiply(boot.scale).applyQuaternion(boot.quaternion).add(rest).distanceTo(c.ankle)*scale;
+  c.metrics={active:c.active,bootChanged:false,kneeShift:c.kneeWeight*lift,ankleError,lift,target,cap:bounds.cap,
+    upperLength,lowerLength,nominalUpper:c.l1,nominalLower:c.l2,lo:bounds.lo,hi:bounds.hi,jacobianMinimum:1+negativeGrad*lift,
+    before:{leg:{worst,below,supported:support}},after:{leg:{worst:afterWorst,below:afterBelow,supported:support}}};
+}
+
+export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel=true,tailoredApparel=true,reactiveInertia=true,shellClearance=true}={}){
+  const solveKneeShell=shellClearance&&fineModel&&tailoredApparel&&motionRefined;
   const fit=fineModel&&tailoredApparel,inertial=fit&&motionRefined&&reactiveInertia;
   const group=new THREE.Group();group.name='Original desert rider v3';
   const texturesA=texturePack('cloth'),texturesB=texturePack('leather',384);
@@ -692,9 +847,9 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     const leg=newPart('Anchored leg '+side,[0,0,0],fixed);
     const hip=V(-.025,.517,side*.133),sole=V(-.12,.002,side*.407);
     const boot=newPart('Boot articulation '+side,[0,0,0],leg);
-    legs.push({leg,boot,side,hip,sole,rest:sole.clone().sub(hip)});
     const kneeX=motionRefined?.220:.189,kneeY=motionRefined?.276:.252;
     const legPts=[[-.025,.517,side*.133],[.061,.415,side*.237],[kneeX,kneeY,side*.351],[.067,.159,side*.379],[-.199,.084,side*.407]];
+    legs.push({leg,boot,side,hip,sole,rest:sole.clone().sub(hip),legPts,kneeX,kneeY});
     collect(leg,sweep(legPts,fineModel?[[.085,.083],[.091,.086],[.077,.071],[.065,.065],[.052,.055]]:[[.091,.089],[.099,.092],[.083,.078],[.071,.074],[.052,.055]],{segments:58,sides:30,fold:fineModel?.074:.095,frequency:fineModel?4.8:7.3,phase:side*.9,tailored:fineModel}),'cloth',fineModel?0x716e63:0x847b6b);
     sphere(leg,[kneeX+.006,kneeY,side*.354],fineModel?[.063,.047,.065]:[.069,.059,.071],'leather',0x5e574a);
     tube(leg,[[kneeX-.006,kneeY+.024,side*.30],[kneeX+.029,kneeY,side*.355],[kneeX-.011,kneeY-.034,side*.405]],.006,'cloth',0x8b806b);
@@ -781,7 +936,8 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
       const mesh=new THREE.Mesh(g,materials[mat]);mesh.name=part.name+' '+mat;mesh.castShadow=true;mesh.receiveShadow=true;part.add(mesh);
     }
   }
-  for(const {leg,boot,hip,sole,rest} of legs){
+  for(const data of legs){
+    const {leg,boot,hip,sole,rest}=data;
     for(const part of leg.children)if(part.isMesh){
       part.geometry.translate(-hip.x,-hip.y,-hip.z);
       part.geometry.computeBoundingBox();part.geometry.computeBoundingSphere();
@@ -791,6 +947,7 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
       part.geometry.translate(-sole.x,-sole.y,-sole.z);part.geometry.computeBoundingBox();part.geometry.computeBoundingSphere();
     }
     boot.position.copy(rest);
+    if(solveKneeShell)setupKneeRelief(data);
   }
   // Bend the forearm as a continuous sleeve rather than splitting into rigid
   // cylinders. Precompute one flexed shape (including normals) once; per-frame
@@ -975,6 +1132,7 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     for(const tail of tails)prepareTail(tail);
   }
   function update({bank=0,time=0,drifting=false,airborne=false,boosting=false,diving=false,speed=null,turnIntent=0,jumping=false,jumpProgress=0,jumpHeight=0,verticalSpeed=0,mountDepth=0}={}){
+    if(solveKneeShell)for(const data of legs)data.relief.time=Number.isFinite(time)?time:0;
     // Shoulder pivot and hook movement follow balance: far arm stretches, inside arm
     // retracts. Hook and hand share the same pivot so the grasp cannot separate.
     const lean=clamp(bank,-.78,.78),wind=boosting?.16:airborne?.11:.035;
@@ -1060,7 +1218,8 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     // Each boot remains part of its bent anatomical leg, pivoted at the hip.
     // A constrained adjustment compensates rider bank and the actual uneven
     // skin, while small variation in bend length avoids unnatural clean breaks.
-    for(const {leg,boot,side,hip,rest} of legs){
+    for(const data of legs){
+      const {leg,boot,side,hip,rest}=data;
       let best=null,bestScore=Infinity;
       const nominal=rest.length();
       footSearch:for(const x of [-.12,-.02,-.22])for(const z of [.407,.47,.34,.54,.28,.60,.20,.67,.15,.75]){
@@ -1095,6 +1254,7 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
         boot.quaternion.copy(leg.quaternion).invert().multiply(orient);
       }
       leg.userData.contact=best?{surface:best.surface,target:best.target.toArray(),scale:best.scale}:null;
+      if(solveKneeShell)refitKneeRelief(data,sample,best);
     }
     group.updateWorldMatrix(true,true);
   }
@@ -1122,5 +1282,5 @@ export function createRiderV3({indexedGeometry=true,motionRefined=true,fineModel
     let triangles=0,meshes=0;group.traverse(o=>{if(o.isMesh){meshes++;triangles+=(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3;}});
     const box=new THREE.Box3().setFromObject(group);return {triangles,meshes,assetMapsLoaded,min:box.min.toArray(),max:box.max.toArray(),hookContacts:getContactMetrics(),footContacts:getFootMetrics()};
   }
-  return {group,update,anchorToWorm,dispose,getRiderMetrics,getInertiaMetrics:()=>({...inertiaMetrics,shoulder:inertiaMetrics.shoulder.slice(),elbow:inertiaMetrics.elbow.slice()})};
+  return {group,update,anchorToWorm,dispose,getRiderMetrics,getInertiaMetrics:()=>({...inertiaMetrics,shoulder:inertiaMetrics.shoulder.slice(),elbow:inertiaMetrics.elbow.slice()}),getLegClearanceMetrics:()=>legs.map(d=>({side:d.side,...(d.relief?.metrics??{active:false,bootChanged:false,kneeShift:0,ankleError:0})}))};
 }
