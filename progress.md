@@ -465,3 +465,9 @@
 - 独立19虫测试3416/3416几何全等、约1.477GB对比；8组交错AB/BA缓存CPU阶段下降73.57–79.34%，中位77.24%，8/8一致；独立缓存内存+2,364,096B（19虫），3轮释放后无净ArrayBuffer残留。另一工程组8/8配对同阶段下降73.85–81.43%。仅沙虫几何更新CPU阶段，不是整帧时间、真实GPU或硬件FPS。
 - 实际软件WebGL锁定HIGH独立10组A/B共5,513,160像素完全一致，实际生产URL默认与显式旁路同态全等；地形RGBA、接触及draw/tri/points/lines一致，无GL或QA错误。完整JS132/132、controller11/11、生产Vite通过；根JS index-D331OmBG.js SHA256 3c32626e5de359a37251281f28f5039562366ae13d17a205e95344df9ce893e5；CSS不变。所有14嵌套SM069诊断从Site27逐字节保留，未改原画资产与志愿者诊断。
 - 独立实际验收14.000秒原生MP4，3,709,437B，SHA256 7718371907766f91d5f2a45ac0427620608312cb2c26e75678e8e6e3d4dfc053；固定种子14261226锁定HIGH固定步长软件渲染，独立文件门禁通过，尚未宣称视频送达。#3持续<1FPS源问题仍OPEN，SM057不合入，无AAA/硬件性能承诺。SM075待实际公开GitHub/Site精确资源回验及视频送达后勾选。
+
+
+## SM-075 — PASS（V9.3实际公开发布、精确资源回验与原生验收视频已送达）
+- GitHub公开玩法 commit fb7125488930a479b70f5b8a1fc7a746bdb9bd61 / tree575dbb48b22ba87f6d2afdf71a2cc27cd538e629，直接父7d3f73dbfd536088a8134d29218b4519aa101eb0；匿名Git复核准确，四个源码/测试与两份路线进度文档，无其他候选。Site28公开源bed0062ebf2c0a0fa3be28ef2ae125081ac4b980 / tree6008f3998602803c3ff7f36a771e3bf65c541e26，直接父Site27源6139f1edb36ae0167a57e60d868ca62d590c1043可回滚。部署appgdep_6b32fff058dc8191907ef7de72793a76北京时间2026-12-29 08:33:57成功；继续使用原公开试玩站 https://sand-maw.livelypaper64.chatgpt.site/ 。
+- 实际匿名27/27 HTTP200，24静态资源逐字节一致，三HTML仅移除已知托管注入脚本后精确；所有14个嵌套SM069诊断保持Site27原样。根JS index-D331OmBG.js SHA256 3c32626e5de359a37251281f28f5039562366ae13d17a205e95344df9ce893e5，CSS SHA256 a8f6d7dbc448dbec569e7eda5944babf38023d1d375907287a2b8ada0c994aca，HTML SHA256 2f078f6abdbf685bd0b81a2c6ad59b063d4d860fd6a63249bd3d2b10c03d6781；匿名回验摘要SHA256 52de72f1dc6c7170c4bed9207ed89f0691d18e5a38b2cef76aa4803faadbbcdb。Site公开源码和GitHub玩法代码一致，后续仅补记此发布回执，不重新部署。
+- 原生实际验收视频14.000秒，3,709,437B，SHA256 7718371907766f91d5f2a45ac0427620608312cb2c26e75678e8e6e3d4dfc053，独立FILE GO，固定种子14261226、锁定HIGH、软件WebGL固定步长回放；北京时间2026-12-29 08:35:56实际原生视频送达。无真实GPU/整帧FPS或3A级别保证；#3保持OPEN，SM057未混入，不改Issue。保留Site27及V9.2回滚。
