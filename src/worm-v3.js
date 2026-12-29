@@ -249,6 +249,10 @@ export function createWormV3(w,options={}){
  const toneR=w.ai?.96:1.04,toneG=w.ai?.96:1.01,toneB=w.ai?.98:.98;
  const tint=sculpted?(dye-.5)*.045:0;
  let cumulative=new Float32Array(70);
+ // One exact intrinsic cross-section per active worm. Float64 keeps the
+ // multiplication boundary identical to the original Number operations.
+ const intrinsic=options.intrinsicCache===true?new Float64Array(max*stride*2):null;
+ let priorLength,priorRadius,priorCount,priorAI;
  let disposed=false, distant=false;
  function update(w,groundHeight,dt=0,headDistance=0){
   if(disposed)return;
@@ -277,12 +281,25 @@ export function createWormV3(w,options={}){
     depths[i]=depth;
     cy[i]=groundHeight(cx[i],cz[i])+r*.12-depth+jump*Math.pow(1-t,1.55);ss[i]=at/r;
   }
+  const reuse=intrinsic!==null&&priorLength===length&&priorRadius===r&&priorCount===count&&priorAI===!!w.ai;
   let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
   for(let i=0;i<count;i++){
     const a=Math.max(0,i-1),b=Math.min(count-1,i+1);
     let dx=cx[a]-cx[b],dz=cz[a]-cz[b],dy=cy[a]-cy[b],len=Math.hypot(dx,dz);
     if(len<.001){dx=Math.cos(w.angle||0);dz=Math.sin(w.angle||0);len=1;}
     dx/=len;dz/=len;const tilt=clamp(dy/len,-.70,.70),upScale=1/Math.sqrt(1+tilt*tilt);
+    if(reuse){
+      for(let j=0;j<sides;j++){
+        const jj=i*stride+j,o=jj*3,u=intrinsic[jj*2]*upScale,v=intrinsic[jj*2+1];
+        pos[o]=cx[i]-dz*v-dx*tilt*u;pos[o+1]=cy[i]+u;pos[o+2]=cz[i]+dx*v-dz*tilt*u;
+        const px=pos[o],py=pos[o+1],pz=pos[o+2];
+        if(px<minX)minX=px;if(py<minY)minY=py;if(pz<minZ)minZ=pz;
+        if(px>maxX)maxX=px;if(py>maxY)maxY=py;if(pz>maxZ)maxZ=pz;
+      }
+      const first=i*stride,last=first+sides;
+      for(let c=0;c<3;c++)pos[last*3+c]=pos[first*3+c];
+      continue;
+    }
     const t=i/(count-1),s=ss[i],tail=1-.92*t**5.6,breadth=w.ai?1.02:1+.75*clamp((s-.6)/1.65,0,1);
     // Unequal annuli, arching longitudinal seams and low-frequency muscular
     // bands. Limit actual displacement frequencies to the mesh Nyquist rate;
@@ -382,6 +399,7 @@ export function createWormV3(w,options={}){
       const ring=.932+.058*shoulder-.067*groove-.021*innerFold-.014*flute+irregular+flankWear+muscular;
       const radius=baseRadius*(1+(ring-1)*neck);
       const u=cr*radius*upScale,v=sr*radius*breadth,jj=(i*stride+j),o=jj*3;
+      if(intrinsic){intrinsic[jj*2]=cr*radius;intrinsic[jj*2+1]=v;}
       pos[o]=cx[i]-dz*v-dx*tilt*u;pos[o+1]=cy[i]+u;pos[o+2]=cz[i]+dx*v-dz*tilt*u;
       const px=pos[o],py=pos[o+1],pz=pos[o+2];
       if(px<minX)minX=px;if(py<minY)minY=py;if(pz<minZ)minZ=pz;
@@ -406,6 +424,7 @@ export function createWormV3(w,options={}){
     for(let c=0;c<3;c++){pos[last*3+c]=pos[first*3+c];col[last*3+c]=col[first*3+c];}
     uv[last*2]=uv[first*2];uv[last*2+1]=1;
   }
+  if(intrinsic&&!reuse){priorLength=length;priorRadius=r;priorCount=count;priorAI=!!w.ai;}
   // Finite-difference normals of the actual displaced surface, including folded
   // creases, curvature, taper, breadth and rising/falling body slope.
   for(let i=0;i<count;i++){
