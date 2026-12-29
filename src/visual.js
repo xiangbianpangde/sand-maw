@@ -58,7 +58,7 @@ function headGeometry(lite=false){
   ].map(([x,y])=>new THREE.Vector2(x,y)),lite?10:20);g.rotateZ(-Math.PI/2);return g;
 }
 
-export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true,outerErgBackdrop=true,enemyHeadCameraAvoidance=true,wormIntrinsicCache=true,wormIntrinsicUploadSkip=true,mawInnerThroat=true}={}) {
+export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true,outerErgBackdrop=true,enemyHeadCameraAvoidance=true,wormIntrinsicCache=true,wormIntrinsicUploadSkip=true,mawInnerThroat=true,terrainBoxCull=true}={}) {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!MOBILE,alpha:false,powerPreference:'high-performance'});
   let quality=MOBILE?'medium':'high',cinematicScale=1;
   const profiler=profile?createFrameProfiler(renderer.getContext()):null;
@@ -1084,8 +1084,11 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
       cinematicLighting.attach(scene);
       desertV3.prepareVertexVariants(renderer,camera,cinematicLighting,state.status==='ready');
     }else{terrain.visible=true;traceMesh.visible=true;}
-    if(timing){timing.mark('lighting');timing.draw(()=>renderer.render(scene,camera));timing.end();}
-    else if(drawFrame)renderer.render(scene,camera);
+    const drawScene=()=>renderer.render(scene,camera);
+    const drawTerrain=()=>terrainBoxCull&&quality==='high'&&desertV3&&state.status!=='ready'
+      ?desertV3.drawWithTerrainBoxCull(camera,drawScene):drawScene();
+    if(timing){timing.mark('lighting');timing.draw(drawTerrain);timing.end();}
+    else if(drawFrame)drawTerrain();
   }
   function clearWormVisuals(){
     for(const [id,a] of wormVisuals){scene.remove(a.head,a.segs,a.track,a.marker,a.label);a.labelMat.dispose();a.labelTex.dispose();if(a.tube){scene.remove(a.tube.mesh);a.tube.g.dispose();a.tube.material.dispose();}a.segs.dispose();a.teeth.dispose();a.mat.dispose();a.rimMat.dispose();a.trackG.dispose();a.trackM.dispose();a.markerMat.dispose();}

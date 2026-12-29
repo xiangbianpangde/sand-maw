@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {createTerrainBoxCull} from './terrain-box-cull.js';
 import {surfaceDustPlan} from './dust-emission.js';
 import {aerialPerspectiveGLSL} from './air-perspective.js';
 import {CINEMA_SUN} from './cinematic-lighting.js';
@@ -216,6 +217,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight,vertexSpeciali
     mesh.frustumCulled=true;mesh.name='v3-physical-dune-tile-'+tx+'-'+tz;
     group.add(mesh);terrainTiles.push(mesh);
   }
+  const drawWithTerrainBoxCull=createTerrainBoxCull(terrainTiles,group,terrainMaterials);
   geometry.dispose();
   const stampLast=new Map(),wakeLast=new Map();let updateClock=0,stampCount=0,trackDirty=false,lastAge=-Infinity,ageDirty=false,trackUploads=0,ageOnlyUploads=0;
   // A minimum normalized distance field defines the entire trench cross-section
@@ -573,7 +575,7 @@ export function createDesertV3({scene,worldSize=192,terrainHeight,vertexSpeciali
     cloudGeo.instanceCount=alive.length;for(const k of ['aCenter','aRadius','aAlpha','aSeed'])cloudGeo.attributes[k].needsUpdate=true;
     grainGeo.setDrawRange(0,g);grainGeo.attributes.position.needsUpdate=true;grainGeo.attributes.aOpacity.needsUpdate=true;
   }
-  return {group,update,reset,prepareVertexVariants,setVertexSpecialization,
+  return {group,update,reset,prepareVertexVariants,setVertexSpecialization,drawWithTerrainBoxCull,
     metrics:()=>({terrainVertexModes:specializationEnabled?coverage.metrics():{static:0,traceOnly:0,full:terrainTiles.length,classifiedUploads:coverage?.metrics().classifiedUploads||0,pressureFallback:false},terrainVertexWarmup:vertexWarmup?.metrics()??null,traceStamps:stampCount,wakeStamps,sandBursts,activeSwells,activeSpray,dustBillboards:cloudGeo.instanceCount,assetMapsLoaded,dynamicTrackAtlas:trackN,grooveLifetime:{...lifetime.metrics(),trackUploads,ageOnlyUploads},terrainTriangles:N*N*2,tileCount:terrainTiles.length}),
     dispose(){disposed=true;for(const tx of loadedTextures)tx.dispose();scene.remove(group);tracks.dispose();for(const material of terrainMaterials)material.dispose();for(const tile of terrainTiles)tile.geometry.dispose();cloudMat.dispose();cloudGeo.dispose();quad.dispose();grainMat.dispose();grainGeo.dispose();}};
 }
