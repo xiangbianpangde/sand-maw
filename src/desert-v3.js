@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {surfaceDustPlan} from './dust-emission.js';
+import {aerialPerspectiveGLSL} from './air-perspective.js';
+import {CINEMA_SUN} from './cinematic-lighting.js';
 import {createGrooveLifetime} from './groove-lifetime.js';
 import {createTerrainVertexCoverage,createTerrainMenuWarmup,TERRAIN_VERTEX_STATIC,TERRAIN_VERTEX_TRACE,TERRAIN_VERTEX_FULL} from './terrain-vertex-coverage.js';
 
@@ -131,11 +133,12 @@ export function createDesertV3({scene,worldSize=192,terrainHeight,vertexSpeciali
     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vDesertP;varying float vDiveRelief;\n'+(mode===TERRAIN_VERTEX_STATIC?'':trackGLSL))
       .replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>\n'+normalSuffix)
       .replace('#include <begin_vertex>','#include <begin_vertex>\n'+heightSuffix);
-    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vDesertP;varying float vDiveRelief;\n'+trackGLSL+'\n'+noiseGLSL)
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vDesertP;varying float vDiveRelief;\n'+trackGLSL+'\n'+noiseGLSL+'\n'+aerialPerspectiveGLSL)
       .replace('#include <color_fragment>',`#include <color_fragment>
         vec2 p=vDesertP.xz;
         float broad=fb(p*.028),mottle=fb(p*.095+vec2(8.,-7.));
-        float nearFade=1.-smoothstep(24.,88.,length(cameraPosition-vDesertP));
+        float desertDistance=length(cameraPosition-vDesertP);
+        float nearFade=1.-smoothstep(24.,88.,desertDistance);
         // Broad, irregular wind belts complement the filtered real normal map.
         // No high-frequency hash/screen derivatives: remove the R1 dot-grid.
         vec2 q=p+vec2(fb(p*.025+7.1),fb(p*.032-4.7))*19.;
@@ -158,9 +161,18 @@ export function createDesertV3({scene,worldSize=192,terrainHeight,vertexSpeciali
         diffuseColor.rgb*=1.+turned*(1.-cut)-min(.13,abs(vDiveRelief)*.075)*(.4+.6*loose);
       `)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.94,.85);')
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular*=.64;');
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular*=.64;')
+      .replace('#include <fog_fragment>', `
+        #if defined(USE_FOG) && defined(FOG_EXP2)
+          gl_FragColor.rgb=aerialTerrain(gl_FragColor.rgb,vDesertP,cameraPosition,
+            desertDistance,vFogDepth,fogDensity,fogColor,
+            normalize(vec3(${CINEMA_SUN.x.toFixed(1)},${CINEMA_SUN.y.toFixed(1)},${CINEMA_SUN.z.toFixed(1)})));
+        #else
+          #include <fog_fragment>
+        #endif
+      `);
     };
-    material.customProgramCacheKey=()=>mode===TERRAIN_VERTEX_FULL?'sand-v6-physical-submerged-wake|groove-relief-r3':'sand-v6-physical-submerged-wake|groove-relief-r3|vertex-mode-'+mode;
+    material.customProgramCacheKey=()=>mode===TERRAIN_VERTEX_FULL?'sand-v6-physical-submerged-wake|aerial-path-v1-branch|groove-relief-r3':'sand-v6-physical-submerged-wake|aerial-path-v1-branch|groove-relief-r3|vertex-mode-'+mode;
   }
   if(vertexSpecialization)terrainMaterials.forEach(installTerrainShader);
   else installTerrainShader(terrainMaterial,TERRAIN_VERTEX_FULL);

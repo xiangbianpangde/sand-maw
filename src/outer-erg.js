@@ -3,10 +3,12 @@
 // with baked normals and direct lighting; never a gameplay collision surface.
 import * as THREE from 'three';
 import {terrainHeight} from './terrain.js';
-import {CINEMA_SUN} from './cinematic-lighting.js';
+import {CINEMA_SUN,CINEMA_FOG} from './cinematic-lighting.js';
+import {aerialPerspectiveGLSL} from './air-perspective.js';
 const TAU=Math.PI*2;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);};
+const OLD_AIR=new THREE.Color(CINEMA_FOG).getRGB(new THREE.Color(),THREE.SRGBColorSpace);
 const SUN=new THREE.Vector3(CINEMA_SUN.x,CINEMA_SUN.y,CINEMA_SUN.z).normalize();
 export const ERG_SEGMENTS=144, ERG_ROWS=35, ERG_WIDTH=360;
 const OVERLAP=8;
@@ -77,17 +79,18 @@ export function createOuterErgMaterial(){
     side:THREE.FrontSide,depthTest:true,depthWrite:true,
     uniforms:{uSun:{value:SUN.clone()}},
     vertexShader:`attribute vec3 ergVisual;
-      varying vec3 vWorld,vErg;
+      varying vec3 vWorld,vErg;varying float vViewDepth;
       void main(){
         vWorld=position;vErg=ergVisual;
         gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
-        float dist=max(0.,gl_Position.w);
+        float dist=max(0.,gl_Position.w);vViewDepth=dist;
         gl_Position.z=gl_Position.w*(.99994+.000057*dist/(dist+280.));
       }`,
-    fragmentShader:`uniform vec3 uSun;varying vec3 vWorld,vErg;
+    fragmentShader:`uniform vec3 uSun;varying vec3 vWorld,vErg;varying float vViewDepth;
+      ${aerialPerspectiveGLSL}
       void main(){
         vec3 ray=vWorld-cameraPosition;
-        float dist=length(ray),elev=max(0.,normalize(ray).y);
+        float dist=length(ray);
         // Display-space palette matches the actual neutral warm V8.4 sky.
         // Stronger light-to-shade separation comes from real geometry normals.
         vec3 shade=vec3(.46,.375,.285),lit=vec3(.79,.675,.53);
@@ -100,16 +103,11 @@ export function createOuterErgMaterial(){
         sand+=vec3(grain,grain*.8,grain*.55)*(1.-smoothstep(320.,650.,dist));
         vec3 edge=mix(vec3(.55,.46,.35),vec3(.76,.64,.49),vErg.x);
         sand=mix(edge,sand,vErg.y);
-        vec3 air=mix(vec3(.767,.702,.604),vec3(.46,.49,.51),pow(clamp(elev*1.5,0.,1.),.79));
-        float align=max(0.,dot(normalize(ray),uSun));
-        float forward=pow(align,2.8)*exp(-elev*1.7);
-        air=mix(air,vec3(.89,.74,.52),.32*forward);
-        air+=vec3(.16,.095,.045)*pow(align,28.);
-        air=mix(air,vec3(.82,.70,.54),.12*exp(-elev*8.));
-        // Restrained physical depth cue: preserve near slip faces and soften
-        // progressively distant crests. No separate color tiers.
-        float haze=mix(.16,.83,smoothstep(170.,660.,dist));
-        gl_FragColor=vec4(mix(sand,air,haze),1.);
+        // Share extinction/inscattering with actual playable terrain.
+        // Unchanged original relief and physical slope illumination mean
+        // distant highlights survive above the denser valley aerosol.
+        gl_FragColor=vec4(aerialTerrain(sand,vWorld,cameraPosition,dist,
+          vViewDepth,.0082,vec3(${OLD_AIR.r.toFixed(8)},${OLD_AIR.g.toFixed(8)},${OLD_AIR.b.toFixed(8)}),uSun),1.);
       }`
   });
 }
