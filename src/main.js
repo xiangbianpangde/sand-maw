@@ -31,6 +31,8 @@ const qaRequested = search.get('qa') === '1';
 const profileRequested=qaRequested&&search.get('profile')==='1';
 // Explicit QA-only cache opt-out; no change to production graphics quality.
 const wormIntrinsicCache=!(qaRequested&&search.get('wormIntrinsicCache')==='0');
+// QA-only upload opt-out; disabling intrinsic cache also prevents upload skips.
+const wormIntrinsicUploadSkip=!(qaRequested&&search.get('wormIntrinsicUploadSkip')==='0');
 let lastQA = -1000;
 let qualityPreference=resolveQualityPreference(search), quality='high', qualityLastChange=0, rendererName='unknown', softwareWebGL=false;
 const QUALITIES=['high','medium','ultra','compat'];
@@ -81,7 +83,7 @@ function setQuality(next){
     visual.reset?.();
   }else{
     if(!webglVisual){
-      try{ webglVisual=createVisual(canvas,{adaptiveHigh,profile:profileRequested,wormIntrinsicCache}); inspectRenderer(webglVisual.renderer); }
+      try{ webglVisual=createVisual(canvas,{adaptiveHigh,profile:profileRequested,wormIntrinsicCache,wormIntrinsicUploadSkip}); inspectRenderer(webglVisual.renderer); }
       catch(error){
         console.warn('WebGL unavailable, using compatibility renderer.');
         return setQuality('compat');
@@ -271,7 +273,7 @@ Object.defineProperty(window,'__GAME_DEBUG__',{value:Object.freeze({snapshot}),w
 try{
   // A true 3D scene is the default. Software drivers start with the
   // lightest 3D mode; sustained slow frames yield to the fast Canvas renderer.
-  try{webglVisual=createVisual(canvas,{adaptiveHigh,profile:profileRequested,wormIntrinsicCache});inspectRenderer(webglVisual.renderer);}
+  try{webglVisual=createVisual(canvas,{adaptiveHigh,profile:profileRequested,wormIntrinsicCache,wormIntrinsicUploadSkip});inspectRenderer(webglVisual.renderer);}
   catch(error){console.warn('WebGL initialization unavailable; using compatibility mode.');}
   ui=createUI({onStart:begin,onPause:pause,onRestart:restart,onResume:resume,onQualityToggle:cycleQuality,onViewToggle:cycleView});
   setQuality(qualityPreference==='compat'?'compat':webglVisual?(qualityPreference==='auto'?('high'):qualityPreference):'compat');

@@ -252,6 +252,7 @@ export function createWormV3(w,options={}){
  // One exact intrinsic cross-section per active worm. Float64 keeps the
  // multiplication boundary identical to the original Number operations.
  const intrinsic=options.intrinsicCache===true?new Float64Array(max*stride*2):null;
+ const skipIntrinsicUploads=options.intrinsicUploadSkip===true;
  let priorLength,priorRadius,priorCount,priorAI;
  let disposed=false, distant=false;
  function update(w,groundHeight,dt=0,headDistance=0){
@@ -444,7 +445,11 @@ export function createWormV3(w,options={}){
   geometry.boundingSphere.radius=Math.hypot(maxX-minX,maxY-minY,maxZ-minZ)*.5+Math.max(.025,r*.035);
   geometry.setDrawRange(0,(count-1)*sides*6);
   // Upload only the active indexed rings, not unused maximum-capacity vertices.
+  // Exact intrinsic hits do not write color/UV. Keep any pending dirty range
+  // and version intact (including a miss that has not been rendered yet).
+  // A fresh/context-restored WebGLAttributes buffer still uploads its full array.
   for(const a of Object.values(geometry.attributes)){
+    if(skipIntrinsicUploads&&reuse&&(a.array===col||a.array===uv))continue;
     a.clearUpdateRanges();a.addUpdateRange(0,count*stride*a.itemSize);a.needsUpdate=true;
   }
  }

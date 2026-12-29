@@ -57,7 +57,7 @@ function headGeometry(lite=false){
   ].map(([x,y])=>new THREE.Vector2(x,y)),lite?10:20);g.rotateZ(-Math.PI/2);return g;
 }
 
-export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true,outerErgBackdrop=true,enemyHeadCameraAvoidance=true,wormIntrinsicCache=true}={}) {
+export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true,outerErgBackdrop=true,enemyHeadCameraAvoidance=true,wormIntrinsicCache=true,wormIntrinsicUploadSkip=true}={}) {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!MOBILE,alpha:false,powerPreference:'high-performance'});
   let quality=MOBILE?'medium':'high',cinematicScale=1;
   const profiler=profile?createFrameProfiler(renderer.getContext()):null;
@@ -1040,7 +1040,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
       drawWorm(w,a,elapsed,player,state.config?.eatRatio||1.18);
       if(quality==='high' && a.head.visible){
         let fine=wormsV3.get(id);
-        if(!fine){fine=createWormV3(w,{quality,own:w.id===player?.id,intrinsicCache:wormIntrinsicCache});wormsV3.set(id,fine);scene.add(fine.group);}
+        if(!fine){fine=createWormV3(w,{quality,own:w.id===player?.id,intrinsicCache:wormIntrinsicCache,intrinsicUploadSkip:wormIntrinsicUploadSkip});wormsV3.set(id,fine);scene.add(fine.group);}
         fine.group.visible=true;fine.update(w,sandHeight,dt,adaptiveHigh&&player?Math.hypot(w.x-player.x,w.z-player.z):0);
         if(a.own&&rider.visible&&riderV3)riderV3.anchorToWorm(fine.mesh);
         if(fine.mesh?.material){a.shell.material=fine.mesh.material;a.rim.material=fine.mesh.material;a.rim.receiveShadow=true;}a.shell.geometry=headGeoV3;a.rim.geometry=rimGeoV3;
