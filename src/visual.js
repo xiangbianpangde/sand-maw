@@ -5,6 +5,7 @@ import {createRiderV3} from './rider-v3.js';
 import {installRiderReadability} from './rider-readability.js';
 import {createWormV3} from './worm-v3.js';
 import {createMawCollarGeometry,mawHideUV} from './worm-mouth.js';
+import {createMawInnerThroatGeometry} from './worm-maw-throat.js';
 import {createDesertV3} from './desert-v3.js';
 import {CINEMA_SUN,CINEMA_FOG,createCinematicLighting,centerSunShadow} from './cinematic-lighting.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -57,7 +58,7 @@ function headGeometry(lite=false){
   ].map(([x,y])=>new THREE.Vector2(x,y)),lite?10:20);g.rotateZ(-Math.PI/2);return g;
 }
 
-export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true,outerErgBackdrop=true,enemyHeadCameraAvoidance=true,wormIntrinsicCache=true,wormIntrinsicUploadSkip=true}={}) {
+export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=false,terrainVertexSpecialization=true,outerErgBackdrop=true,enemyHeadCameraAvoidance=true,wormIntrinsicCache=true,wormIntrinsicUploadSkip=true,mawInnerThroat=true}={}) {
   const renderer=new THREE.WebGLRenderer({canvas,antialias:!MOBILE,alpha:false,powerPreference:'high-performance'});
   let quality=MOBILE?'medium':'high',cinematicScale=1;
   const profiler=profile?createFrameProfiler(renderer.getContext()):null;
@@ -368,9 +369,11 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
   const rimGeoV3=createMawCollarGeometry();
   const rimGeoLite=new THREE.TorusGeometry(.79,.16,5,12);rimGeoLite.rotateY(Math.PI/2);
   const innerGeo=new THREE.CircleGeometry(.657,24);innerGeo.rotateY(Math.PI/2);
+  const innerGeoV3=createMawInnerThroatGeometry();
   const toothGeo=new THREE.ConeGeometry(.086,.31,4); // stylized ivory mouth plates
   const darkMouth=new THREE.MeshStandardMaterial({color:0x291b18,roughness:1,side:THREE.DoubleSide});
   const darkMouthUltra=new THREE.MeshBasicMaterial({color:0x291b18,side:THREE.DoubleSide});
+  const throatMatV3=new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.96,side:THREE.DoubleSide});
   const toothMat=new THREE.MeshStandardMaterial({color:0xe9cda0,roughness:.68});
   const markGeo=new THREE.RingGeometry(.92,1,36);markGeo.rotateX(-Math.PI/2);
   const segWhite=new THREE.Color();
@@ -615,6 +618,12 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     scarf.rotation.z=.14+Math.sin(time*8.8)*.09;scarf.rotation.y=Math.sin(time*7.4)*.13;
   }
 
+  // Same mouth mesh and transform, only replace the flat HIGH disk.
+  function configureMouth(mouth){
+    const film=quality==='high'&&mawInnerThroat;
+    mouth.geometry=film?innerGeoV3:innerGeo;
+    mouth.material=film?throatMatV3:quality==='ultra'?darkMouthUltra:darkMouth;
+  }
   function newWormVisual(w,playerId){
     const base=tint(w,playerId), own=w.id===playerId;
     const ultra=quality==='ultra';
@@ -626,7 +635,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     const head=new THREE.Group(), shell=new THREE.Mesh(ultra?headGeoLite:headGeo,mat);
     shell.castShadow=true;shell.receiveShadow=true;head.add(shell);
     const rim=new THREE.Mesh(ultra?rimGeoLite:rimGeo,rimMat);rim.position.x=.77;head.add(rim);
-    const mouth=new THREE.Mesh(innerGeo,ultra?darkMouthUltra:darkMouth);mouth.position.x=.73;head.add(mouth);
+    const mouth=new THREE.Mesh(innerGeo,ultra?darkMouthUltra:darkMouth);configureMouth(mouth);mouth.position.x=.73;head.add(mouth);
     const teeth=new THREE.InstancedMesh(toothGeo,toothMat,12);
     teeth.frustumCulled=false;head.add(teeth);
     const toothTransform=new THREE.Object3D();
@@ -1011,6 +1020,7 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     profiler?.reset();
     const swapUltra=((quality==='ultra'||quality==='low')?quality:'fine')!==((next==='ultra'||next==='low')?next:'fine');quality=next;terrainWorld=0;updateRiderTier();
     if(swapUltra)clearWormVisuals();
+    else for(const a of wormVisuals.values())configureMouth(a.mouth);
     if(quality!=='high'){clearV3Worms();clearV3Desert();clearOuterErg();}
     renderer.shadowMap.enabled=quality!=='low'&&quality!=='ultra';
     applyCinemaPreset();lastP={x:1e6,z:1e6};
@@ -1093,8 +1103,8 @@ export function createVisual(canvas,{riderBounce=1,adaptiveHigh=false,profile=fa
     clearOuterErg();reset();riderV3?.dispose?.();wakeGeo.dispose();wakeUltraMat.dispose();traceG.dispose();traceMat.dispose();traceMatFine.dispose();skinTex.dispose();sandLiteTex.dispose();clothTex.dispose();heroClothGeometry.dispose();heroMetalGeometry.dispose();detailedClothMat.dispose();detailedMetalMat.dispose();
     for(const g of riderGeos)g.dispose();for(const m of [cloth,hoodMat,scarfMat,steel,capeMat])m.dispose();
     foodMesh.dispose();halos.dispose();rocks?.dispose();
-    for(const x of[armorGeo,headGeo,headGeoV3,armorGeoLite,headGeoLite,rimGeo,rimGeoV3,rimGeoLite,innerGeo,toothGeo,markGeo,foodGeo,haloGeo,rockGeo,dustGeo,terrain?.geometry,border?.geometry,sky.geometry])x?.dispose();
-    for(const x of[darkMouth,darkMouthUltra,toothMat,foodMat,foodMatUltra,haloMat,rockMat,rockMatUltra,dustMat,sandMaterial,lowSandMaterial,ultraSandMaterial,border?.material,sky.material])x?.dispose();
+    for(const x of[armorGeo,headGeo,headGeoV3,armorGeoLite,headGeoLite,rimGeo,rimGeoV3,rimGeoLite,innerGeo,innerGeoV3,toothGeo,markGeo,foodGeo,haloGeo,rockGeo,dustGeo,terrain?.geometry,border?.geometry,sky.geometry])x?.dispose();
+    for(const x of[darkMouth,darkMouthUltra,throatMatV3,toothMat,foodMat,foodMatUltra,haloMat,rockMat,rockMatUltra,dustMat,sandMaterial,lowSandMaterial,ultraSandMaterial,border?.material,sky.material])x?.dispose();
     cinematicLighting.dispose();renderer.dispose();
   }
   // Private QA toggle operates on the already rendered state. Attach the
